@@ -4,9 +4,9 @@
 -- 2. Connect as the database owner (or an account allowed to create/alter these tables).
 -- 3. Copy this ENTIRE file, paste it into the query editor, and run all statements together.
 -- Works with an empty database or the existing Jalisco Problems schema.
--- Existing users, reports, likes, comments, photos and history are preserved.
+-- Existing users, reports, likes, comments, photos, profile avatars and history are preserved.
 -- You may run this script again. No connection string, password or role name needs editing.
--- This sets up database metadata only. Configure the API's persistent photo directory separately.
+-- Profile avatars are stored in PostgreSQL. Configure the API's persistent report photo directory separately.
 
 BEGIN;
 

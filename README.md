@@ -181,7 +181,7 @@ una instantánea: cambios en la colección pueden afectar páginas posteriores.
 
 ## Fotos de perfil
 
-Aplica `database/migrations/004_user_avatars.sql` después de 003 antes de desplegar la API. La migración es repetible y los usuarios existentes empiezan sin foto. Los respaldos de PostgreSQL incluyen los avatares y no se requiere una ruta de almacenamiento adicional.
+Antes de desplegar la API, puedes copiar y ejecutar el archivo [schema.sql](schema.sql) completo en el editor SQL. Si administras cambios por versión, aplica `database/migrations/004_user_avatars.sql` después de 003. La migración es repetible y los usuarios existentes empiezan sin foto. Los respaldos de PostgreSQL incluyen los avatares y no se requiere una ruta de almacenamiento adicional.
 
 - `GET /users/me` consulta el perfil autenticado. Responde con `{ message, user: { id, username, email, avatar_url } }`. `avatar_url` es una ruta relativa o `null`.
 - `PUT /users/me/avatar` agrega o reemplaza la foto del usuario autenticado. Envía un solo archivo JPEG o PNG en el campo multipart `avatar`. El archivo puede pesar hasta 5 MiB, medir hasta 6000 píxeles por lado y contener hasta 12 megapíxeles. La API valida y reencodea como JPEG de hasta 512 píxeles por lado y 1 MiB. Responde con el perfil actualizado.
@@ -189,3 +189,5 @@ Aplica `database/migrations/004_user_avatars.sql` después de 003 antes de despl
 - `GET /users/{id}/avatar` devuelve el JPEG público o 404 si el usuario no tiene foto. El cliente puede usar iniciales cuando `avatar_url` es nulo o al recibir 404.
 
 Las escrituras usan la identidad del JWT y el límite existente de escritura. El reemplazo de la imagen es una actualización atómica en PostgreSQL y la última escritura confirmada prevalece. El JPEG regenerado conserva la proporción y elimina metadatos del archivo original. Tanto el perfil como la imagen se sirven con `Cache-Control: no-store`. El contrato de login se conserva. Tras una respuesta de escritura incierta, consulta de nuevo `GET /users/me` y la imagen antes de reintentar.
+
+Los comentarios nuevos y las lecturas de comentarios incluyen `avatar_url` con esa misma ruta pública o `null`. Al cambiar o quitar la foto se actualiza su disponibilidad también en los comentarios ya publicados.

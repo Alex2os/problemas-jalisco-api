@@ -198,8 +198,8 @@ class ApiIntegrationTests(unittest.TestCase):
         cls.report_id = request(cls.base, 'GET', '/reports')[1]['reports'][0]['id']
 
     @classmethod
-    def sql(cls, sql):
-        return subprocess.run([str(cls.pg_bin / 'psql'), '-h', str(cls.runtime), '-p', str(cls.db_port), '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-tAc', sql], check=True, capture_output=True, text=True).stdout.strip()
+    def sql(cls, sql, database='postgres'):
+        return subprocess.run([str(cls.pg_bin / 'psql'), '-h', str(cls.runtime), '-p', str(cls.db_port), '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1', '-tAc', sql], check=True, capture_output=True, text=True).stdout.strip()
 
     @classmethod
     def start_api(cls, extra=None):
@@ -1021,10 +1021,27 @@ class ApiIntegrationTests(unittest.TestCase):
         created = upload([png(700, 350) + b'private-upload-metadata'])
         self.assertEqual(200, created[0], created[1])
         self.assertEqual(content, created[1]['user']['avatar_url'])
+        comments = f'/reports/{self.report_id}/comments'
+        posted = request(self.base, 'POST', comments, {'user_comment': 'Comentario con foto.'}, token)
+        self.assertEqual(200, posted[0])
+        self.assertEqual(content, posted[1]['comment']['avatar_url'])
+        comment_id = posted[1]['comment']['id']
+        public = next(item for item in request(self.base, 'GET', comments)[1]['comments'] if item['id'] == comment_id)
+        self.assertEqual(content, public['avatar_url'])
         original = image(self.base)
         self.assertTrue(original.startswith(b'\xff\xd8'))
         self.assertNotIn(b'private-upload-metadata', original)
         self.assertEqual((512, 256), self.jpeg_dimensions(original))
+        schema = (ROOT / 'schema.sql').read_text()
+        self.assertEqual(schema, (ROOT / 'jalisco-problemas_schema.sql').read_text())
+        self.sql('CREATE DATABASE avatar_schema_fresh')
+        for _ in range(2):
+            self.sql(schema, database='avatar_schema_fresh')
+            self.sql(schema)
+        self.assertEqual('t', self.sql(
+            "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' "
+            "AND table_name='users' AND column_name='avatar_jpeg')", database='avatar_schema_fresh'))
+        self.assertEqual(original, image(self.base))
         self.problem(upload([b'invalid']), 400)
         self.assertEqual(original, image(self.base))
 
@@ -1041,6 +1058,8 @@ class ApiIntegrationTests(unittest.TestCase):
             self.assertEqual(200, deleted[0])
             self.assertIsNone(deleted[1]['user']['avatar_url'])
         self.problem(request(self.base, 'GET', content), 404)
+        public = next(item for item in request(self.base, 'GET', comments)[1]['comments'] if item['id'] == comment_id)
+        self.assertIsNone(public['avatar_url'])
 
     @staticmethod
     def jpeg_dimensions(data):
