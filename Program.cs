@@ -20,6 +20,7 @@ var connectionString = DatabaseConnection.GetConnectionString(builder.Configurat
 builder.Services.AddSingleton(jwt);
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
 builder.Services.AddScoped<UserRepository>();
+builder.Services.AddSingleton<AvatarPresets>();
 builder.Services.AddScoped<ReportRepository>();
 builder.Services.AddSingleton<IReportPhotoStorage, ReportPhotoStorage>();
 builder.Services.AddSingleton<PasswordService>();

@@ -11,7 +11,7 @@ namespace JaliscoProblemsAPI.Controllers;
 [ApiController]
 [Route("auth")]
 [EnableRateLimiting("auth")]
-public sealed class AuthController(UserRepository users, PasswordService passwords, TokenService tokens) : ControllerBase
+public sealed class AuthController(UserRepository users, PasswordService passwords, TokenService tokens, AvatarPresets presets) : ControllerBase
 {
     [HttpPost("register")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -20,7 +20,7 @@ public sealed class AuthController(UserRepository users, PasswordService passwor
     public async Task<IActionResult> Register(RegisterUserRequestDTO request, CancellationToken cancellationToken)
     {
         var user = new User { Username = request.Username, Email = request.Email, PasswordHash = passwords.HashPassword(request.Password) };
-        var result = await users.CreateUserAsync(user, cancellationToken);
+        var result = await users.CreateUserAsync(user, presets.ForNewUser(), cancellationToken);
         return result switch
         {
             CreateUserResult.EmailExists => ApiErrors.Result(409, "El email ya existe."),

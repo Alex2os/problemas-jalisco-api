@@ -112,7 +112,9 @@ CREATE TABLE IF NOT EXISTS public.saved_reports (
     PRIMARY KEY (user_id, report_id)
 );
 CREATE INDEX IF NOT EXISTS saved_reports_report_id_idx ON public.saved_reports(report_id);
--- Optional profile images; existing users have no avatar.
+-- Profile photos and optional selections from the bundled ajolote catalog.
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS avatar_jpeg bytea
     CONSTRAINT users_avatar_size CHECK (octet_length(avatar_jpeg) BETWEEN 1 AND 1048576);
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS avatar_preset smallint
+    CONSTRAINT users_avatar_preset_positive CHECK (avatar_preset > 0);
 COMMIT;

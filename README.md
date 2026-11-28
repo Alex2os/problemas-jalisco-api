@@ -181,13 +181,15 @@ una instantánea: cambios en la colección pueden afectar páginas posteriores.
 
 ## Fotos de perfil
 
-Antes de desplegar la API, puedes copiar y ejecutar el archivo [schema.sql](schema.sql) completo en el editor SQL. Si administras cambios por versión, aplica `database/migrations/004_user_avatars.sql` después de 003. La migración es repetible y los usuarios existentes empiezan sin foto. Los respaldos de PostgreSQL incluyen los avatares y no se requiere una ruta de almacenamiento adicional.
+Antes de desplegar la API, puedes copiar y ejecutar el archivo [schema.sql](schema.sql) completo en el editor SQL. Si administras cambios por versión, aplica `004_user_avatars.sql` y `005_avatar_presets.sql` en ese orden después de 003. Los usuarios nuevos reciben un ajolote al registrarse. Las cuentas existentes conservan su foto y reciben un ajolote estable si carecen de foto propia. Los respaldos de PostgreSQL incluyen los avatares y no se requiere una ruta de almacenamiento adicional.
 
-- `GET /users/me` consulta el perfil autenticado. Responde con `{ message, user: { id, username, email, avatar_url } }`. `avatar_url` es una ruta relativa o `null`.
+- `GET /users/me` consulta el perfil autenticado. Responde con `{ message, user: { id, username, email, avatar_url, avatar_preset, has_custom_avatar } }`. `avatar_url` es la ruta pública relativa. `avatar_preset` identifica el ajolote que se usa si no hay foto propia.
 - `PUT /users/me/avatar` agrega o reemplaza la foto del usuario autenticado. Envía un solo archivo JPEG o PNG en el campo multipart `avatar`. El archivo puede pesar hasta 5 MiB, medir hasta 6000 píxeles por lado y contener hasta 12 megapíxeles. La API valida y reencodea como JPEG de hasta 512 píxeles por lado y 1 MiB. Responde con el perfil actualizado.
-- `DELETE /users/me/avatar` elimina la foto propia y responde con el perfil actualizado. Repetir la solicitud devuelve `avatar_url: null`.
-- `GET /users/{id}/avatar` devuelve el JPEG público o 404 si el usuario no tiene foto. El cliente puede usar iniciales cuando `avatar_url` es nulo o al recibir 404.
+- `DELETE /users/me/avatar` elimina la foto propia y responde con el perfil actualizado. Repetir la solicitud conserva el ajolote de la cuenta.
+- `GET /users/{id}/avatar` devuelve el JPEG público del avatar actual, o 404 si el usuario no existe.
 
 Las escrituras usan la identidad del JWT y el límite existente de escritura. El reemplazo de la imagen es una actualización atómica en PostgreSQL y la última escritura confirmada prevalece. El JPEG regenerado conserva la proporción y elimina metadatos del archivo original. Tanto el perfil como la imagen se sirven con `Cache-Control: no-store`. El contrato de login se conserva. Tras una respuesta de escritura incierta, consulta de nuevo `GET /users/me` y la imagen antes de reintentar.
 
-Los comentarios nuevos y las lecturas de comentarios incluyen `avatar_url` con esa misma ruta pública o `null`. Al cambiar o quitar la foto se actualiza su disponibilidad también en los comentarios ya publicados.
+Los comentarios nuevos y las lecturas de comentarios incluyen `avatar_url` con esa misma ruta pública. Al cambiar o quitar la foto se actualiza su disponibilidad también en los comentarios ya publicados.
+
+`GET /users/avatar-presets` lista los ocho ajolotes con `id` y `url`. `GET /users/avatar-presets/{id}` sirve la imagen correspondiente. `PUT /users/me/avatar/preset/{id}` requiere JWT y selecciona un ajolote del catálogo, reemplazando la foto propia si existe. Los JPEG originales numerados se copian al publicar la API.

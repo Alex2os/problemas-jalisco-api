@@ -92,9 +92,7 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
     {
         await using var command = dataSource.CreateCommand("""
             INSERT INTO comments (user_id, report_id, user_comment) VALUES ($1, $2, $3)
-            RETURNING id, user_id, report_id, user_comment, created_at,
-                (SELECT username FROM users WHERE id = $1),
-                (SELECT avatar_jpeg IS NOT NULL FROM users WHERE id = $1)
+            RETURNING id, user_id, report_id, user_comment, created_at, (SELECT username FROM users WHERE id = $1)
             """);
         command.Parameters.AddWithValue(comment.UserId);
         command.Parameters.AddWithValue(comment.ReportId);
@@ -107,7 +105,7 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
     public async Task<List<CommentWithUsername>> GetCommentsAsync(int reportId, int? limit, int? afterId, int? viewerId, CancellationToken cancellationToken)
     {
         var sql = """
-            SELECT c.id, c.user_id, c.report_id, c.user_comment, c.created_at, u.username, u.avatar_jpeg IS NOT NULL
+            SELECT c.id, c.user_id, c.report_id, c.user_comment, c.created_at, u.username
             FROM comments c JOIN users u ON u.id = c.user_id WHERE c.report_id = $1
             """;
         await using var command = dataSource.CreateCommand();
@@ -150,7 +148,7 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
         Id = reader.GetInt32(0), UserId = reader.GetInt32(1), ReportId = reader.GetInt32(2),
         UserComment = reader.GetString(3), CreatedAt = reader.IsDBNull(4) ? null : reader.GetDateTime(4),
         Username = reader.GetString(5), CanDelete = viewerId == reader.GetInt32(1),
-        AvatarUrl = reader.GetBoolean(6) ? $"/users/{reader.GetInt32(1)}/avatar" : null
+        AvatarUrl = $"/users/{reader.GetInt32(1)}/avatar"
     };
 
     public async Task<ReportInteractions?> GetInteractionsAsync(int reportId, int? viewerId, CancellationToken cancellationToken)

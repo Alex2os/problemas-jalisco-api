@@ -177,6 +177,9 @@ class ApiIntegrationTests(unittest.TestCase):
         avatars_migration = (ROOT / 'database/migrations/004_user_avatars.sql').read_text()
         cls.sql(avatars_migration)
         cls.sql(avatars_migration)
+        presets_migration = (ROOT / 'database/migrations/005_avatar_presets.sql').read_text()
+        cls.sql(presets_migration)
+        cls.sql(presets_migration)
         if cls.sql('SELECT title IS NULL FROM reports WHERE id=1') != 't':
             raise RuntimeError('Title migration must preserve the legacy NULL title.')
         cls.geocoder = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Geocoder)
@@ -1008,11 +1011,32 @@ class ApiIntegrationTests(unittest.TestCase):
                 return response.read()
 
         self.problem(request(self.base, 'GET', '/users/me'), 401)
-        self.problem(request(self.base, 'GET', content), 404)
+        self.problem(request(self.base, 'GET', '/users/2147483647/avatar'), 404)
+        catalog = request(self.base, 'GET', '/users/avatar-presets')[1]['presets']
+        self.assertEqual(list(range(1, 9)), [entry['id'] for entry in catalog])
+        with urllib.request.urlopen(self.base + '/users/1/avatar') as legacy:
+            self.assertEqual('image/jpeg', legacy.headers.get_content_type())
         result = request(self.base, 'GET', '/users/me', token=token)
         self.assertEqual(200, result[0])
         self.assertIn('no-store', result[2]['Cache-Control'])
-        self.assertIsNone(result[1]['user']['avatar_url'])
+        self.assertEqual(content, result[1]['user']['avatar_url'])
+        initial = result[1]['user']['avatar_preset']
+        self.assertIn(initial, range(1, 9))
+        self.assertEqual(str(initial), self.sql(f'SELECT avatar_preset FROM users WHERE id={self.user_id}'))
+        self.assertFalse(result[1]['user']['has_custom_avatar'])
+        def preset_image(id):
+            with urllib.request.urlopen(self.base + f'/users/avatar-presets/{id}') as preset:
+                self.assertEqual('image/jpeg', preset.headers.get_content_type())
+                return preset.read()
+        self.assertEqual(preset_image(initial), image(self.base))
+        selected = initial % 8 + 1
+        path = f'{private}/preset/{selected}'
+        self.problem(request(self.base, 'PUT', path), 401)
+        self.problem(request(self.base, 'PUT', f'{private}/preset/9', token=token), 400)
+        selection = request(self.base, 'PUT', path, token=token)
+        self.assertEqual(200, selection[0])
+        self.assertEqual(selected, selection[1]['user']['avatar_preset'])
+        self.assertEqual(preset_image(selected), image(self.base))
         self.problem(upload([png()], None), 401)
         self.problem(request(self.base, 'DELETE', private), 401)
         self.problem(upload([png()], field='photos'), 400)
@@ -1021,6 +1045,7 @@ class ApiIntegrationTests(unittest.TestCase):
         created = upload([png(700, 350) + b'private-upload-metadata'])
         self.assertEqual(200, created[0], created[1])
         self.assertEqual(content, created[1]['user']['avatar_url'])
+        self.assertTrue(created[1]['user']['has_custom_avatar'])
         comments = f'/reports/{self.report_id}/comments'
         posted = request(self.base, 'POST', comments, {'user_comment': 'Comentario con foto.'}, token)
         self.assertEqual(200, posted[0])
@@ -1056,10 +1081,11 @@ class ApiIntegrationTests(unittest.TestCase):
         for _ in range(2):
             deleted = request(self.base, 'DELETE', private, token=token)
             self.assertEqual(200, deleted[0])
-            self.assertIsNone(deleted[1]['user']['avatar_url'])
-        self.problem(request(self.base, 'GET', content), 404)
+            self.assertFalse(deleted[1]['user']['has_custom_avatar'])
+            self.assertEqual(selected, deleted[1]['user']['avatar_preset'])
+        self.assertEqual(preset_image(selected), image(self.base))
         public = next(item for item in request(self.base, 'GET', comments)[1]['comments'] if item['id'] == comment_id)
-        self.assertIsNone(public['avatar_url'])
+        self.assertEqual(content, public['avatar_url'])
 
     @staticmethod
     def jpeg_dimensions(data):
