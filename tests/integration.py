@@ -54,19 +54,19 @@ def png(width=2, height=2):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress((b'\x00' + b'\x80\x40\x20' * width) * height)) + chunk(b'IEND', b'')
 
 
-def multipart(base, path, token, files, fields=None):
+def multipart(base, path, token, files, fields=None, method="POST", file_field="photos"):
     boundary = 'test-' + secrets.token_hex(12)
     body = bytearray()
     for name, value in (fields or {}).items():
         body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
     for data in files:
         # Deliberately untrusted filename and MIME: the server validates decoded content.
-        body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="photos"; filename="../../unsafe.png"\r\nContent-Type: image/png\r\n\r\n'.encode())
+        body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; filename="../../unsafe.png"\r\nContent-Type: image/png\r\n\r\n'.encode())
         body.extend(data); body.extend(b'\r\n')
     body.extend(f'--{boundary}--\r\n'.encode())
     headers = {'Content-Type': 'multipart/form-data; boundary=' + boundary}
     if token: headers['Authorization'] = 'Bearer ' + token
-    req = urllib.request.Request(base + path, data=bytes(body), headers=headers, method='POST')
+    req = urllib.request.Request(base + path, data=bytes(body), headers=headers, method=method)
     try: response = urllib.request.urlopen(req, timeout=30)
     except urllib.error.HTTPError as error: response = error
     with response:
@@ -174,6 +174,9 @@ class ApiIntegrationTests(unittest.TestCase):
         saved_migration = (ROOT / 'database/migrations/003_saved_reports.sql').read_text()
         cls.sql(saved_migration)
         cls.sql(saved_migration)
+        avatars_migration = (ROOT / 'database/migrations/004_user_avatars.sql').read_text()
+        cls.sql(avatars_migration)
+        cls.sql(avatars_migration)
         if cls.sql('SELECT title IS NULL FROM reports WHERE id=1') != 't':
             raise RuntimeError('Title migration must preserve the legacy NULL title.')
         cls.geocoder = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Geocoder)
@@ -987,6 +990,69 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(200, request(limited, 'PUT', f'/reports/{ids[2]}/saved', token=other)[0])
         self.problem(request(limited, 'DELETE', f'/reports/{ids[2]}/saved', token=other), 429)
 
+
+
+    def test_25_profile_avatar_create_replace_remove_and_permissions(self):
+        private = '/users/me/avatar'
+        content = f'/users/{self.user_id}/avatar'
+        token = self.token
+
+        def upload(data, jwt=token, field='avatar'):
+            return multipart(self.base, private, jwt, data, method='PUT', file_field=field)
+
+        def image(base):
+            with urllib.request.urlopen(base + content, timeout=15) as response:
+                self.assertEqual('image/jpeg', response.headers.get_content_type())
+                self.assertEqual('nosniff', response.headers['X-Content-Type-Options'])
+                self.assertIn('no-store', response.headers['Cache-Control'])
+                return response.read()
+
+        self.problem(request(self.base, 'GET', '/users/me'), 401)
+        self.problem(request(self.base, 'GET', content), 404)
+        result = request(self.base, 'GET', '/users/me', token=token)
+        self.assertEqual(200, result[0])
+        self.assertIn('no-store', result[2]['Cache-Control'])
+        self.assertIsNone(result[1]['user']['avatar_url'])
+        self.problem(upload([png()], None), 401)
+        self.problem(request(self.base, 'DELETE', private), 401)
+        self.problem(upload([png()], field='photos'), 400)
+        self.problem(upload([png(), png()]), 400)
+        self.problem(upload([b'invalid']), 400)
+        created = upload([png(700, 350) + b'private-upload-metadata'])
+        self.assertEqual(200, created[0], created[1])
+        self.assertEqual(content, created[1]['user']['avatar_url'])
+        original = image(self.base)
+        self.assertTrue(original.startswith(b'\xff\xd8'))
+        self.assertNotIn(b'private-upload-metadata', original)
+        self.assertEqual((512, 256), self.jpeg_dimensions(original))
+        self.problem(upload([b'invalid']), 400)
+        self.assertEqual(original, image(self.base))
+
+        self.assertEqual(405, request(self.base, 'DELETE', content, token=token)[0])
+        current_profile = request(self.base, 'GET', '/users/me', token=token)[1]['user']
+        self.assertEqual(self.user_id, current_profile['id'])
+        self.assertEqual(content, current_profile['avatar_url'])
+        self.assertEqual(200, upload([png(48, 36)])[0])
+        updated = image(self.base)
+        self.assertEqual((48, 36), self.jpeg_dimensions(updated))
+        self.assertEqual(updated, image(self.start_api()))
+        for _ in range(2):
+            deleted = request(self.base, 'DELETE', private, token=token)
+            self.assertEqual(200, deleted[0])
+            self.assertIsNone(deleted[1]['user']['avatar_url'])
+        self.problem(request(self.base, 'GET', content), 404)
+
+    @staticmethod
+    def jpeg_dimensions(data):
+        offset = 2
+        while offset + 9 < len(data):
+            marker = data[offset + 1]
+            size = int.from_bytes(data[offset + 2:offset + 4], 'big')
+            if marker == 0xc0:
+                height, width = struct.unpack_from('>HH', data, offset + 5)
+                return width, height
+            offset += 2 + size
+        raise AssertionError('JPEG dimensions missing')
 
 
 if __name__ == '__main__':

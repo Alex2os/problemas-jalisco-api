@@ -1,5 +1,6 @@
 using JaliscoProblemsAPI.Models;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace JaliscoProblemsAPI.Data.Repositories;
 
@@ -36,5 +37,37 @@ public sealed class UserRepository(NpgsqlDataSource dataSource)
             Id = reader.GetInt32(0), Username = reader.GetString(1),
             Email = reader.GetString(2), PasswordHash = reader.GetString(3)
         };
+    }
+
+    public async Task<UserProfile?> GetProfileAsync(int id, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand(
+            "SELECT id, username, email, avatar_jpeg IS NOT NULL FROM users WHERE id = $1");
+        command.Parameters.AddWithValue(id);
+        return await ReadProfileAsync(command, cancellationToken);
+    }
+
+    public async Task<UserProfile?> SetAvatarAsync(int id, byte[]? avatar, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand(
+            "UPDATE users SET avatar_jpeg = $2 WHERE id = $1 RETURNING id, username, email, avatar_jpeg IS NOT NULL");
+        command.Parameters.AddWithValue(id);
+        command.Parameters.AddWithValue(NpgsqlDbType.Bytea, (object?)avatar ?? DBNull.Value);
+        return await ReadProfileAsync(command, cancellationToken);
+    }
+
+    public async Task<byte[]?> GetAvatarAsync(int id, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("SELECT avatar_jpeg FROM users WHERE id = $1");
+        command.Parameters.AddWithValue(id);
+        return await command.ExecuteScalarAsync(cancellationToken) as byte[];
+    }
+
+    private static async Task<UserProfile?> ReadProfileAsync(NpgsqlCommand command, CancellationToken cancellationToken)
+    {
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new UserProfile(reader.GetInt32(0), reader.GetString(1), reader.GetString(2), reader.GetBoolean(3))
+            : null;
     }
 }
