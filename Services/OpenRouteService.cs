@@ -58,7 +58,7 @@ public sealed class OpenRouteService(IHttpClientFactory clients, IConfiguration 
         using var request = new HttpRequestMessage(HttpMethod.Post, $"directions/{profile}/geojson");
         request.Headers.TryAddWithoutValidation("Authorization", _key);
         var payload = alternatives
-            ? (object)new { coordinates = new[] { a, b }, instructions = false, alternative_routes = new { target_count = 3 } }
+            ? (object)new { coordinates = new[] { a, b }, instructions = false, alternative_routes = new { target_count = 2 } }
             : new { coordinates = new[] { a, b }, instructions = false };
         request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
 
@@ -90,7 +90,7 @@ public sealed class OpenRouteService(IHttpClientFactory clients, IConfiguration 
         if (!root.TryGetProperty("features", out var features) || features.ValueKind != JsonValueKind.Array ||
             features.GetArrayLength() is < 1 or > 3) throw new RoutingException(503, Unavailable);
         var routes = new List<RouteGeometry>();
-        foreach (var feature in features.EnumerateArray())
+        foreach (var feature in features.EnumerateArray().Take(alternatives ? 2 : 1))
         {
             if (!feature.TryGetProperty("geometry", out var geometry) || !geometry.TryGetProperty("type", out var type) ||
                 type.GetString() != "LineString" || !geometry.TryGetProperty("coordinates", out var coordinates) ||

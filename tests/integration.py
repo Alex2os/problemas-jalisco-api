@@ -1318,7 +1318,7 @@ class ApiIntegrationTests(unittest.TestCase):
             endpoint, sent, authenticated = self.geocoder.route_calls[-1]
             self.assertEqual('/directions/cycling-regular/geojson', endpoint)
             self.assertEqual([[-103.36, 20.665], [-103.34, 20.665]], sent['coordinates'])
-            self.assertEqual(3, sent['alternative_routes']['target_count'])
+            self.assertEqual(2, sent['alternative_routes']['target_count'])
             self.assertTrue(authenticated)
             self.assertFalse(payload['alternatives_limited'])
             primary, alternative = payload['routes']
