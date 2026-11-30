@@ -28,7 +28,7 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
 
     public async Task<bool> ReportExistsAsync(int reportId, CancellationToken cancellationToken)
     {
-        await using var command = dataSource.CreateCommand("SELECT EXISTS (SELECT 1 FROM reports WHERE id = $1)");
+        await using var command = dataSource.CreateCommand("SELECT EXISTS (SELECT 1 FROM reports WHERE id = $1 AND NOT moderation_hidden)");
         command.Parameters.AddWithValue(reportId);
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
@@ -49,11 +49,12 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
         return (int)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
-    public async Task<ReportWithUsername?> GetByIdAsync(int reportId, int? viewerId, CancellationToken cancellationToken)
+    public async Task<ReportWithUsername?> GetByIdAsync(int reportId, int? viewerId, CancellationToken cancellationToken, bool includeHidden = false)
     {
-        await using var command = dataSource.CreateCommand(ReportSelect + " WHERE r.id = $2");
+        await using var command = dataSource.CreateCommand(ReportSelect + " WHERE r.id = $2 AND ($3 OR NOT r.moderation_hidden)");
         command.Parameters.AddWithValue(viewerId ?? 0);
         command.Parameters.AddWithValue(reportId);
+        command.Parameters.AddWithValue(includeHidden);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadReport(reader) : null;
     }
@@ -61,7 +62,7 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
     public async Task<List<ReportWithUsername>> GetReportsAsync(string? query, int? limit, int? beforeId, int? viewerId, CancellationToken cancellationToken, bool savedOnly = false)
     {
         // Optional pagination is additive: omitted parameters preserve the full map/list response.
-        var sql = ReportSelect + " WHERE TRUE";
+        var sql = ReportSelect + " WHERE NOT r.moderation_hidden";
         if (savedOnly) sql += " AND EXISTS (SELECT 1 FROM saved_reports s WHERE s.report_id = r.id AND s.user_id = $1)";
         await using var command = dataSource.CreateCommand();
         command.Parameters.AddWithValue(viewerId ?? 0);
@@ -106,7 +107,8 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
     {
         var sql = """
             SELECT c.id, c.user_id, c.report_id, c.user_comment, c.created_at, u.username
-            FROM comments c JOIN users u ON u.id = c.user_id WHERE c.report_id = $1
+            FROM comments c JOIN users u ON u.id = c.user_id
+            JOIN reports r ON r.id = c.report_id AND NOT r.moderation_hidden WHERE c.report_id = $1
             """;
         await using var command = dataSource.CreateCommand();
         command.Parameters.AddWithValue(reportId);
@@ -158,7 +160,7 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
                 (SELECT count(*) FROM likes WHERE report_id = r.id),
                 (SELECT count(*) FROM comments WHERE report_id = r.id),
                 EXISTS (SELECT 1 FROM likes WHERE report_id = r.id AND user_id = $2)
-            FROM reports r WHERE r.id = $1
+            FROM reports r WHERE r.id = $1 AND NOT r.moderation_hidden
             """);
         command.Parameters.AddWithValue(reportId);
         command.Parameters.AddWithValue(viewerId ?? 0);
@@ -172,7 +174,7 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
         await using var connection = await dataSource.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         // Serialize saves/removals with each other and report deletion; never recreate a deleted report.
-        await using (var lookup = new NpgsqlCommand("SELECT id FROM reports WHERE id=$1 FOR UPDATE", connection, transaction))
+        await using (var lookup = new NpgsqlCommand("SELECT id FROM reports WHERE id=$1 AND NOT moderation_hidden FOR UPDATE", connection, transaction))
         {
             lookup.Parameters.AddWithValue(reportId);
             if (await lookup.ExecuteScalarAsync(ct) is null)

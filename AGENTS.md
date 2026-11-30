@@ -17,7 +17,7 @@ The product is a practical civic reporting tool, not a social network. Recommend
 - Services/: focused services for geocoding, passwords, tokens and report photo storage.
 - Infrastructure/: shared API errors, exception handling, validation and Swagger support.
 - Configuration/: typed configuration and startup validation.
-- database/migrations/: versioned SQL migrations.
+- database/migrations/: historical SQL migrations.
 - tests/JaliscoProblemsAPI.Tests/: xUnit tests.
 - tests/integration.py: real HTTP/PostgreSQL regressions against a disposable local database.
 - docs/: feature contracts and deployment notes.
@@ -49,11 +49,11 @@ Prefer existing controllers, concrete repositories and focused services. Keep co
 - Both JSON `POST /reports/create` and multipart `POST /reports/create-with-photos` require a user-written `title`: nonblank, single line, at most 80 UTF-16 code units. Preserve Spanish validation errors and validation before geocoding or photo storage. Trim surrounding whitespace before persisting.
 - Titles are stored independently of descriptions and returned in the shared report model across lists, search, recommendations, details and writes returning reports. Descriptions remain optional with their existing 255-character limit.
 - The description-excerpt/computed-title experiment was reverted. Do not derive or backfill titles from descriptions. Legacy reports retain null titles and use the frontend's category-based fallback.
-- Migration `database/migrations/002_report_titles.sql` follows 001 and must run before the updated API. It adds `title varchar(80)` and a trigger requiring a nonblank single-line title on inserts or explicit title changes. Preserve unrelated updates to legacy reports with null titles. Keep both full schema scripts consistent and repeatable without rewriting existing data.
+- The full schema includes the historical report title change. It adds `title varchar(80)` and a trigger requiring a nonblank single-line title on inserts or explicit title changes. Preserve unrelated updates to legacy reports with null titles. Keep `schema.sql` repeatable without rewriting existing data.
 - There is no title-edit endpoint. The frontend title input is implemented on Evidencia, with required-field validation and an 80-character counter; the review screen displays the entered title. Backend and client creation requests must continue to agree on the required field.
 - `/reports/search` matches `ubication`, `type`, `description` and stored `title` using parameterized PostgreSQL `ILIKE`. Preserve wildcard semantics, optional pagination, HTTP validation and null-description/title behavior. Do not claim frontend accent normalization also applies to PostgreSQL search.
 - Adding a column to `ReportSelect` requires updating `ReadReport` and the recommendation reader's following column indexes. Preserve ranking, recommendation reasons, photo mapping and viewer permissions.
-- The eight active categories are `baches`, `alumbrado`, `agua`, `basura`, `seguridad`, `arboles`, `semaforos`, `otro`, with existing legacy aliases. `semaforos` means Semáforos and needs no schema migration; preserve existing `otro` reports without reclassification. Banquetas y accesibilidad and a broader Señales category remain suggestions only. Do not add other categories or subcategories without a separate request.
+- The eight active categories are `baches`, `alumbrado`, `agua`, `basura`, `seguridad`, `arboles`, `semaforos`, `otro`, with existing legacy aliases. `semaforos` means Semáforos and needs no schema change; preserve existing `otro` reports without reclassification. Banquetas y accesibilidad and a broader Señales category remain suggestions only. Do not add other categories or subcategories without a separate request.
 - The frontend deliberately uses short local category subtitles instead of the API's longer explanations. Do not change the public catalog contract merely to style category cards.
 
 ## Authentication and authorization
@@ -107,16 +107,15 @@ Prefer existing controllers, concrete repositories and focused services. Keep co
 - Do not convert provider outages, database failures or uncertain write completion into successful empty results. Preserve meaningful HTTP status codes.
 - Maintain idempotency and concurrency protections; do not introduce automatic write retries that could duplicate reports or comments after a lost response.
 
-## PostgreSQL and migrations
+## PostgreSQL schema
 
 - Parameterize all untrusted SQL values. Do not interpolate request data into SQL.
 - Reuse the DI-managed NpgsqlDataSource; dispose commands, readers, connections and transactions deterministically.
 - Use transactions where multiple writes must succeed together. Preserve database constraints, concurrency protections, idempotent interactions and status history.
 - Keep database connections free while waiting for unrelated external HTTP calls.
-- Prefer additive, data-preserving migrations in database/migrations/.
-- Keep schema.sql and jalisco-problemas_schema.sql consistent with supported setup/upgrade behavior when schema changes require it.
-- Never run migrations, destructive SQL or tests against an application/production database without explicit authorization.
-- Document migration order, required configuration and rollout steps. Do not silently provision databases or extensions.
+- Make database changes only in `schema.sql`. Keep it repeatable for fresh installs and existing databases, preserving existing data. Do not create separate migration files.
+- Never apply schema changes, run destructive SQL or run tests against an application/production database without explicit authorization.
+- Document required configuration and rollout steps for applying the full schema. Do not silently provision databases or extensions.
 
 ## External services, uploads and configuration
 

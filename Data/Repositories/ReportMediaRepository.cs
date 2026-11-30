@@ -9,7 +9,7 @@ public sealed partial class ReportRepository
 
     private static async Task<(string Status, int Version)> LockOwnerAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, int id, int user, CancellationToken ct)
     {
-        await using var cmd = new NpgsqlCommand("SELECT user_id,status,status_version FROM reports WHERE id=$1 FOR UPDATE", connection, transaction);
+        await using var cmd = new NpgsqlCommand("SELECT user_id,status,status_version FROM reports WHERE id=$1 AND NOT moderation_hidden FOR UPDATE", connection, transaction);
         cmd.Parameters.AddWithValue(id);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw new ReportOperationException(404, "El reporte no existe.");
@@ -45,6 +45,7 @@ public sealed partial class ReportRepository
         await using var cmd = dataSource.CreateCommand("""
             SELECT h.id,h.previous_status,h.status,h.actor_id,u.username,h.changed_at,h.version,h.source
             FROM report_status_history h LEFT JOIN users u ON u.id=h.actor_id
+            JOIN reports r ON r.id=h.report_id AND NOT r.moderation_hidden
             WHERE h.report_id=$1 AND h.version < $2 ORDER BY h.version DESC LIMIT $3
             """);
         cmd.Parameters.AddWithValue(id);
@@ -153,11 +154,12 @@ public sealed partial class ReportRepository
         return key;
     }
 
-    public async Task<string?> GetPhotoKeyAsync(int id, int photo, CancellationToken ct)
+    public async Task<string?> GetPhotoKeyAsync(int id, int photo, CancellationToken ct, bool includeHidden = false)
     {
-        await using var cmd = dataSource.CreateCommand("SELECT storage_key FROM report_images WHERE report_id=$1 AND id=$2");
+        await using var cmd = dataSource.CreateCommand("SELECT i.storage_key FROM report_images i JOIN reports r ON r.id=i.report_id WHERE i.report_id=$1 AND i.id=$2 AND ($3 OR NOT r.moderation_hidden)");
         cmd.Parameters.AddWithValue(id);
         cmd.Parameters.AddWithValue(photo);
+        cmd.Parameters.AddWithValue(includeHidden);
         return await cmd.ExecuteScalarAsync(ct) as string;
     }
 

@@ -11,9 +11,9 @@ public sealed partial class ReportRepository
         // Select the page before loading photos/counts. No user location or viewing history is stored.
         var sql = """
             WITH preferred_types AS (
-                SELECT type FROM reports WHERE user_id = $1 AND $1 > 0
+                SELECT type FROM reports WHERE user_id = $1 AND $1 > 0 AND NOT moderation_hidden
                 UNION
-                SELECT r.type FROM reports r JOIN likes l ON l.report_id = r.id WHERE l.user_id = $1 AND $1 > 0
+                SELECT r.type FROM reports r JOIN likes l ON l.report_id = r.id WHERE l.user_id = $1 AND $1 > 0 AND NOT r.moderation_hidden
             ), candidates AS (
                 SELECT r.id, r.status, r.created_at,
                     EXISTS (SELECT 1 FROM preferred_types p WHERE p.type = r.type) AS preferred,
@@ -23,7 +23,7 @@ public sealed partial class ReportRepository
                             + cos(radians($2)) * cos(radians(r.latitude))
                             * power(sin(radians(r.longitude - $3) / 2), 2)))))
                     END AS distance_km
-                FROM reports r
+                FROM reports r WHERE NOT r.moderation_hidden
             ), ranked AS (
                 SELECT *, (status <> 'resolved') AS unresolved,
                     COALESCE(distance_km <= 5.0, FALSE) AS nearby

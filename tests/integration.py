@@ -180,6 +180,9 @@ class ApiIntegrationTests(unittest.TestCase):
         presets_migration = (ROOT / 'database/migrations/005_avatar_presets.sql').read_text()
         cls.sql(presets_migration)
         cls.sql(presets_migration)
+        moderation_migration = (ROOT / 'database/migrations/006_report_moderation.sql').read_text()
+        cls.sql(moderation_migration)
+        cls.sql(moderation_migration)
         if cls.sql('SELECT title IS NULL FROM reports WHERE id=1') != 't':
             raise RuntimeError('Title migration must preserve the legacy NULL title.')
         cls.geocoder = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Geocoder)
@@ -1098,6 +1101,57 @@ class ApiIntegrationTests(unittest.TestCase):
                 return width, height
             offset += 2 + size
         raise AssertionError('JPEG dimensions missing')
+
+
+    def test_26_report_moderation_private_idempotent_and_reversible(self):
+        created = multipart(self.base, '/reports/create-with-photos', self.token, [png()],
+                            {'title': 'Reporte para moderar', 'type': 'otro', 'latitude': 20.6597, 'longitude': -103.3496})
+        self.assertEqual(200, created[0])
+        report = created[1]['report']
+        rid = report['id']
+        photo = report['photos'][0]['id']
+        public = f'/reports/{rid}'
+        staff = f'/moderation/reports/{rid}'
+        flag = {'reason': 'personal_data', 'note': 'Nota privada'}
+        self.problem(request(self.base, 'GET', '/moderation/reports'), 401)
+        self.problem(request(self.base, 'GET', staff, token=self.token), 403)
+        self.problem(request(self.base, 'POST', public + '/flags', flag), 401)
+        self.problem(request(self.base, 'POST', public + '/flags', {'reason': 'invalid'}, self.token), 400)
+        for _ in range(2):
+            self.assertEqual(200, request(self.base, 'POST', public + '/flags', flag, self.token)[0])
+        self.assertEqual(200, request(self.base, 'GET', public)[0])
+        self.assertNotIn('Nota privada', str(request(self.base, 'GET', public)[1]))
+        self.assertEqual(200, request(self.base, 'PUT', public + '/saved', token=self.token)[0])
+        self.sql(f'INSERT INTO report_moderators(user_id) VALUES ({self.user_id})')
+        try:
+            queue = request(self.base, 'GET', '/moderation/reports', token=self.token)[1]['reports']
+            self.assertEqual([(rid, 1)], [(item['report_id'], item['pending_flags']) for item in queue])
+            detail = request(self.base, 'GET', staff, token=self.token)[1]
+            self.assertEqual('Nota privada', detail['flags'][0]['note'])
+            self.assertNotIn('user_id', detail['flags'][0])
+            decision = {'decision': 'hide', 'reason': 'Contiene datos personales', 'expected_version': detail['version']}
+            self.assertEqual(200, request(self.base, 'PUT', staff + '/decision', decision, self.token)[0])
+            self.problem(request(self.base, 'PUT', staff + '/decision', decision, self.token), 409)
+            for suffix in ('', '/comments', '/status', '/status/history', f'/photos/{photo}/content'):
+                self.problem(request(self.base, 'GET', public + suffix), 404)
+            for listing in ('/reports', '/reports/saved', '/reports/search?query=moderar', '/reports/recommended?limit=50'):
+                self.assertNotIn(rid, [item['id'] for item in request(self.base, 'GET', listing, token=self.token)[1]['reports']])
+            self.problem(request(self.base, 'GET', staff + f'/photos/{photo}'), 401)
+            private_request = urllib.request.Request(self.base + staff + f'/photos/{photo}', headers={'Authorization': 'Bearer ' + self.token})
+            with urllib.request.urlopen(private_request) as image:
+                self.assertEqual('image/jpeg', image.headers.get_content_type())
+            detail = request(self.base, 'GET', staff, token=self.token)[1]
+            self.assertTrue(detail['hidden'])
+            self.assertTrue(detail['flags'][0]['reviewed'])
+            self.assertEqual('hide', detail['decisions'][0]['decision'])
+            restore = {'decision': 'restore', 'reason': 'Revisión concluida', 'expected_version': detail['version']}
+            self.assertEqual(200, request(self.base, 'PUT', staff + '/decision', restore, self.token)[0])
+            restored = request(self.base, 'GET', public)[1]['report']
+            self.assertEqual(report['status_version'], restored['status_version'])
+            self.assertEqual('reported', restored['status'])
+            self.assertIn(rid, [item['id'] for item in request(self.base, 'GET', '/reports/saved', token=self.token)[1]['reports']])
+        finally:
+            self.sql(f'DELETE FROM report_moderators WHERE user_id={self.user_id}')
 
 
 if __name__ == '__main__':
