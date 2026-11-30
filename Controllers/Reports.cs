@@ -62,6 +62,43 @@ public sealed class ReportsController(ReportRepository reports, GeocodingService
         return Ok(new { message = "Los reportes se obtuvieron con éxito.", reports = items });
     }
 
+    [AllowAnonymous]
+    [EnableRateLimiting("hotspots")]
+    [HttpGet("hotspots")]
+    public async Task<IActionResult> GetHotspots([FromQuery, StringLength(120)] string? bbox,
+        [FromQuery, StringLength(32)] string? category, CancellationToken cancellationToken)
+    {
+        var bounds = bbox?.Split(',').Select(value => double.TryParse(value,
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+            out var number) ? number : double.NaN).ToArray();
+        if (bounds is not { Length: 4 } || bounds.Any(value => !double.IsFinite(value)))
+            return ApiErrors.Result(400, "Indica los límites del mapa como oeste,sur,este,norte.");
+
+        var (west, south, east, north) = (bounds[0], bounds[1], bounds[2], bounds[3]);
+        if (west < -180 || east > 180 || south < -85 || north > 85 ||
+            east <= west || north <= south || east - west > 4 || north - south > 4)
+            return ApiErrors.Result(400, "Acerca el mapa para consultar las zonas críticas.");
+
+        if (category is not null && !ReportCategories.IsActive(category))
+            return ApiErrors.Result(400, "La categoría no es válida.");
+
+        // Include neighbors just outside the viewport so a short cluster can cross the edge.
+        const double latitudePadding = 0.006;
+        var maxLatitude = Math.Max(Math.Abs(south), Math.Abs(north)) + latitudePadding;
+        var longitudePadding = latitudePadding / Math.Cos(maxLatitude * Math.PI / 180);
+        const int candidateLimit = 4000;
+        var candidates = await reports.GetHotspotCandidatesAsync(Math.Max(-180, west - longitudePadding),
+            south - latitudePadding, Math.Min(180, east + longitudePadding), north + latitudePadding,
+            category, candidateLimit + 1, cancellationToken);
+        if (candidates.Count > candidateLimit)
+            return ApiErrors.Result(422, "Hay demasiados reportes en esta vista. Acerca el mapa.");
+
+        var hotspots = ReportHotspots.Find(candidates, DateTime.UtcNow, cancellationToken)
+            .Where(zone => zone.Points.Any(point => point.Latitude >= south && point.Latitude <= north
+                && point.Longitude >= west && point.Longitude <= east));
+        return Ok(new { hotspots });
+    }
+
     [Authorize]
     [HttpGet("saved")]
     public async Task<IActionResult> GetSavedReports([FromQuery, Range(1, 200)] int limit = 20,

@@ -99,6 +99,11 @@ builder.Services.AddRateLimiter(options =>
             context.HttpContext.Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         await ApiErrors.WriteAsync(context.HttpContext, 429, "Demasiadas solicitudes. Intenta más tarde.", cancellationToken);
     };
+    options.AddConcurrencyLimiter("hotspots", limiter =>
+    {
+        limiter.PermitLimit = 4;
+        limiter.QueueLimit = 0;
+    });
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
         { PermitLimit = authLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));

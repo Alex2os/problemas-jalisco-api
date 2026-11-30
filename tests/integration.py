@@ -1154,5 +1154,53 @@ class ApiIntegrationTests(unittest.TestCase):
             self.sql(f'DELETE FROM report_moderators WHERE user_id={self.user_id}')
 
 
+    def test_27_public_hotspots_group_pending_reports_with_category_and_age(self):
+        start = '/reports/hotspots'
+        area = start + '?bbox=-103.45,20.70,-103.37,20.74'
+        for query in ('', '?bbox=-103,20,NaN,23', '?bbox=-110,20,-103,23', '?bbox=-103,23,-104,20'):
+            self.problem(request(self.base, 'GET', start + query), 400)
+        self.problem(request(self.base, 'GET', area + '&category=invalid'), 400)
+        rows = (
+            (-103.4200, 'baches', 'reported', False, 45),
+            (-103.4180, 'accidente', 'still_present', False, 15),
+            (-103.4160, 'baches', 'reported', False, 0),
+            (-103.4300, 'agua', 'reported', False, 0),
+            (-103.4305, 'agua', 'reported', False, 0),
+            (-103.4310, 'agua', 'resolved', False, 0),
+            (-103.4315, 'agua', 'reported', True, 0),
+        )
+        ids = []
+        try:
+            for longitude, category, status, hidden, age in rows:
+                result = self.sql(f'''
+                    INSERT INTO reports(title,longitude,latitude,ubication,type,user_id,status,moderation_hidden,created_at)
+                    VALUES('Zona crítica de prueba',{longitude},20.72,'Prueba hotspots','{category}',{self.user_id},
+                        '{status}',{str(hidden).lower()},CURRENT_TIMESTAMP - INTERVAL '{age} days')
+                    RETURNING id
+                ''')
+                ids.append(int(result.splitlines()[0]))
+            status, result, _ = request(self.base, 'GET', area)
+            self.assertEqual(200, status, result)
+            self.assertEqual(1, len(result['hotspots']))
+            zone = result['hotspots'][0]
+            self.assertEqual(ids[:3], [point['id'] for point in zone['points']])
+            self.assertEqual(3, zone['unresolved_count'])
+            self.assertEqual('baches', zone['dominant_category'])
+            self.assertAlmostEqual(4.5, zone['score'], places=2)
+            self.assertTrue(zone['oldest_reported_at'].endswith('Z'))
+            self.assertGreater(zone['radius_m'], 200)
+            self.assertEqual([zone], request(self.base, 'GET', area + '&category=baches')[1]['hotspots'])
+            self.assertEqual([], request(self.base, 'GET', area + '&category=agua')[1]['hotspots'])
+            edge = start + '?bbox=-103.417,20.71,-103.41,20.73'
+            self.assertEqual(3, request(self.base, 'GET', edge)[1]['hotspots'][0]['unresolved_count'])
+            self.sql(f"UPDATE reports SET status='resolved' WHERE id={ids[1]}")
+            self.assertEqual([], request(self.base, 'GET', area)[1]['hotspots'])
+        finally:
+            if ids:
+                report_ids = ','.join(map(str, ids))
+                self.sql(f'BEGIN; DELETE FROM report_status_history WHERE report_id IN ({report_ids}); '
+                         f'DELETE FROM reports WHERE id IN ({report_ids}); COMMIT;')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
