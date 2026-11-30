@@ -62,6 +62,33 @@ public sealed class ReportsController(ReportRepository reports, GeocodingService
         return Ok(new { message = "Los reportes se obtuvieron con éxito.", reports = items });
     }
 
+    private static readonly TimeZoneInfo JaliscoTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Mexico_City");
+
+    [AllowAnonymous]
+    [EnableRateLimiting("hotspots")]
+    [HttpGet("timeline")]
+    public async Task<IActionResult> GetTimeline([FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery] string? category, CancellationToken cancellationToken)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        if (!DateOnly.TryParseExact(from, "yyyy-MM-dd", culture, System.Globalization.DateTimeStyles.None, out var first) ||
+            !DateOnly.TryParseExact(to, "yyyy-MM-dd", culture, System.Globalization.DateTimeStyles.None, out var last))
+            return ApiErrors.Result(400, "Selecciona una fecha de inicio y una fecha final válidas.");
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, JaliscoTimeZone));
+        if (first > last || last > today || last.DayNumber - first.DayNumber >= 90)
+            return ApiErrors.Result(400, "Elige hasta 90 días en orden y sin fechas futuras.");
+        if (category is not null && !ReportCategories.IsActive(category))
+            return ApiErrors.Result(400, "La categoría no es válida.");
+
+        DateTime StartOfDay(DateOnly date) => TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(TimeOnly.MinValue), JaliscoTimeZone);
+        var start = StartOfDay(first);
+        var end = StartOfDay(last.AddDays(1));
+        var entries = await reports.GetTimelineAsync(start, end, category, 4000, 24000, cancellationToken);
+        return entries is null
+            ? ApiErrors.Result(422, "Hay demasiados reportes o cambios. Elige menos días o una categoría.")
+            : Ok(new { start_at = start, end_exclusive = end, reports = entries });
+    }
+
     [AllowAnonymous]
     [EnableRateLimiting("hotspots")]
     [HttpGet("hotspots")]

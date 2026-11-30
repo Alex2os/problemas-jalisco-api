@@ -1202,5 +1202,46 @@ class ApiIntegrationTests(unittest.TestCase):
                          f'DELETE FROM reports WHERE id IN ({report_ids}); COMMIT;')
 
 
+    def test_28_report_timeline_range_and_reopening(self):
+        route = '/reports/timeline'
+        area = route + '?from=2024-02-01&to=2024-03-01'
+        for query in ('', '?from=2024-02-30&to=2024-03-01', '?from=2024-03-02&to=2024-03-01',
+                      '?from=2024-01-01&to=2024-05-01', '?from=2099-01-01&to=2099-01-01'):
+            self.problem(request(self.base, 'GET', route + query), 400)
+        self.problem(request(self.base, 'GET', area + '&category=invalid'), 400)
+        ids = []
+        try:
+            for day, category, hidden in (('2024-01-15', 'accidente', False), ('2024-02-10', 'baches', False),
+                                          ('2024-02-10', 'baches', True), ('2024-02-18', 'agua', False)):
+                rows = self.sql(f'''
+                    INSERT INTO reports(title,longitude,latitude,ubication,type,user_id,moderation_hidden,created_at,status_updated_at)
+                    VALUES('Demo historial',-103.42,20.72,'Historial','{category}',{self.user_id},
+                        '{str(hidden).lower()}','{day} 12:00:00','{day} 18:00:00+00') RETURNING id
+                ''')
+                ids.append(int(rows.splitlines()[0]))
+            for version, (day, status) in enumerate((('2024-01-20','resolved'),('2024-02-12','still_present'),
+                                                      ('2024-02-24','resolved'),('2024-03-02','still_present')), 1):
+                self.sql(f"UPDATE reports SET status='{status}', status_version={version}, "
+                         f"status_updated_at='{day} 18:00:00+00' WHERE id={ids[0]}")
+            status, data, _ = request(self.base, 'GET', area + '&category=baches')
+            self.assertEqual(200, status, data)
+            self.assertEqual('2024-02-01T06:00:00Z', data['start_at'])
+            self.assertEqual('2024-03-02T06:00:00Z', data['end_exclusive'])
+            self.assertEqual(ids[:2], [entry['id'] for entry in data['reports']])
+            reopened, ongoing = data['reports']
+            self.assertTrue(reopened['initially_resolved'])
+            self.assertEqual([False, True], [event['resolved'] for event in reopened['changes']])
+            self.assertEqual([2, 3], [event['version'] for event in reopened['changes']])
+            self.assertFalse(ongoing['initially_resolved'])
+            self.assertEqual([], ongoing['changes'])
+            same_day = route + '?from=2024-02-10&to=2024-02-10&category=baches'
+            self.assertEqual([ids[1]], [entry['id'] for entry in request(self.base, 'GET', same_day)[1]['reports']])
+        finally:
+            if ids:
+                report_ids = ','.join(map(str, ids))
+                self.sql(f'BEGIN; DELETE FROM report_status_history WHERE report_id IN ({report_ids}); '
+                         f'DELETE FROM reports WHERE id IN ({report_ids}); COMMIT;')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
