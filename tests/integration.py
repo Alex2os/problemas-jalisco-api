@@ -77,6 +77,31 @@ class Geocoder(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        with self.server.lock:
+            self.server.route_calls.append((path, data, self.headers.get('Authorization') == 'synthetic-ors-key'))
+        a, b = data['coordinates']
+        if path.endswith('/foot-walking/geojson'):
+            status, payload = 503, {}
+        elif b[0] == -103.33:
+            status, payload = 404, {'error': {'code': 2009}}
+        elif b[0] == -103.32:
+            status, payload = 200, {'features': []}
+        else:
+            def route(points):
+                return {'geometry': {'type': 'LineString', 'coordinates': points},
+                        'properties': {'summary': {'distance': 2500, 'duration': 600}}}
+            status, payload = 200, {'features': [route([a, b])]}
+            if 'alternative_routes' in data:
+                payload['features'].append(route([a, [a[0], 20.668], [b[0], 20.668], b]))
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         with self.server.lock:
@@ -187,6 +212,7 @@ class ApiIntegrationTests(unittest.TestCase):
             raise RuntimeError('Title migration must preserve the legacy NULL title.')
         cls.geocoder = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Geocoder)
         cls.geocoder.calls, cls.geocoder.lock = [], threading.Lock()
+        cls.geocoder.route_calls = []
         cls.addClassCleanup(cls.geocoder.server_close)
         threading.Thread(target=cls.geocoder.serve_forever, daemon=True).start()
         cls.addClassCleanup(cls.geocoder.shutdown)
@@ -1252,6 +1278,74 @@ class ApiIntegrationTests(unittest.TestCase):
         self.problem(request(self.base, 'GET', '/locations/reverse?latitude=19.24&longitude=-103.72', token=self.token), 400)
         self.assertEqual(calls, len(self.geocoder.calls))
         self.assertEqual(count, self.sql('SELECT count(*) FROM reports'))
+
+
+    def test_30_report_corridor_validates_and_compares_routes(self):
+        path = '/routes/reports'
+        config = {'Routing__BaseUrl': f'http://127.0.0.1:{self.geocoder.server_port}/',
+                  'Routing__ApiKey': 'synthetic-ors-key'}
+        base = self.start_api(config)
+        origin = {'latitude': 20.665, 'longitude': -103.36}
+        destination = {'latitude': 20.665, 'longitude': -103.34}
+        trip = {'origin': origin, 'destination': destination, 'mode': 'bike'}
+        calls = len(self.geocoder.route_calls)
+        self.problem(request(base, 'POST', path, trip), 401)
+        self.problem(request(base, 'POST', path, {**trip, 'mode': 'plane'}, self.token), 400)
+        self.problem(request(base, 'POST', path, {**trip, 'destination': {'latitude': 19.24, 'longitude': -103.72}},
+                             self.token), 400)
+        self.problem(request(base, 'POST', path, {**trip, 'origin': {'latitude': 20.665}}, self.token), 400)
+        self.assertEqual(calls, len(self.geocoder.route_calls))
+
+        ids = []
+        try:
+            rows = ((20.6651, -103.347, 'baches', 'reported', False),
+                    (20.6651, -103.354, 'agua', 'still_present', False),
+                    (20.6681, -103.350, 'basura', 'reported', False),
+                    (20.6651, -103.349, 'otro', 'resolved', False),
+                    (20.6651, -103.351, 'otro', 'reported', True),
+                    (20.6655, -103.351, 'otro', 'reported', False))
+            for lat, lon, category, status, hidden in rows:
+                result = self.sql(f'''
+                    INSERT INTO reports(title,longitude,latitude,ubication,type,user_id,status,moderation_hidden)
+                    VALUES('Prueba de corredor',{lon},{lat},'ZMG','{category}',{self.user_id},'{status}',{str(hidden).lower()})
+                    RETURNING id
+                ''')
+                ids.append(int(result.splitlines()[0]))
+            status, payload, headers = request(base, 'POST', path, trip, self.token)
+            self.assertEqual(200, status, payload)
+            self.assertIn('no-store', headers['Cache-Control'])
+            self.assertEqual(calls + 1, len(self.geocoder.route_calls))
+            endpoint, sent, authenticated = self.geocoder.route_calls[-1]
+            self.assertEqual('/directions/cycling-regular/geojson', endpoint)
+            self.assertEqual([[-103.36, 20.665], [-103.34, 20.665]], sent['coordinates'])
+            self.assertEqual(3, sent['alternative_routes']['target_count'])
+            self.assertTrue(authenticated)
+            self.assertFalse(payload['alternatives_limited'])
+            primary, alternative = payload['routes']
+            self.assertEqual([ids[1], ids[0]], [report['id'] for report in primary['reports']])
+            self.assertEqual({'agua': 1, 'baches': 1}, primary['summary_by_category'])
+            self.assertEqual(6, primary['score'])
+            self.assertEqual([ids[2]], [report['id'] for report in alternative['reports']])
+            self.assertGreater(primary['reports'][0]['distance_from_start_m'], 0)
+
+            self.problem(request(base, 'POST', path, {**trip, 'destination': {**destination, 'longitude': -103.33}},
+                                 self.token), 422)
+            self.problem(request(base, 'POST', path, {**trip, 'mode': 'walk'}, self.token), 503)
+            throttled = request(base, 'POST', path, trip, self.token)
+            self.problem(throttled, 429)
+            self.assertIn('Retry-After', throttled[2])
+
+            limited = self.start_api({**config, 'Routing__PerMinute': '1'})
+            malformed = {**trip, 'destination': {**destination, 'longitude': -103.32}}
+            self.problem(request(limited, 'POST', path, malformed, self.token), 503)
+            budget = request(limited, 'POST', path, trip, self.other_user())
+            self.problem(budget, 429)
+            self.assertIn('Retry-After', budget[2])
+        finally:
+            if ids:
+                report_ids = ','.join(map(str, ids))
+                self.sql(f'BEGIN; DELETE FROM report_status_history WHERE report_id IN ({report_ids}); '
+                         f'DELETE FROM reports WHERE id IN ({report_ids}); COMMIT;')
 
 
 if __name__ == '__main__':

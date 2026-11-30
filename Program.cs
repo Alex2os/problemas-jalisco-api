@@ -43,6 +43,18 @@ builder.Services.AddHttpClient("Geocoding", client =>
 });
 builder.Logging.AddFilter("System.Net.Http.HttpClient.Geocoding", LogLevel.Warning);
 
+var routingUrl = builder.Configuration["Routing:BaseUrl"] ?? "https://api.heigit.org/openrouteservice/v2/";
+if (!Uri.TryCreate(routingUrl, UriKind.Absolute, out var routingBase)
+    || !routingBase.AbsoluteUri.EndsWith('/') || routingBase.Query.Length > 0 || routingBase.Fragment.Length > 0
+    || routingBase.UserInfo.Length > 0 || routingBase.Scheme != Uri.UriSchemeHttps
+        && !(builder.Environment.IsDevelopment() && routingBase.IsLoopback && routingBase.Scheme == Uri.UriSchemeHttp))
+    throw new InvalidOperationException("Routing:BaseUrl must be an absolute HTTPS URL ending in '/'.");
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<OpenRouteService>();
+builder.Services.AddHttpClient("Routing", client => client.BaseAddress = routingBase)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Logging.AddFilter("System.Net.Http.HttpClient.Routing", LogLevel.Warning);
+
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddControllers().ConfigureApiBehaviorOptions(options =>
@@ -112,6 +124,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("geocoding", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirst("user_id")?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = geocodingLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("routing", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirst("user_id")?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 6, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("write", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirst("user_id")?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = writeLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
