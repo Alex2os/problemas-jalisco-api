@@ -12,7 +12,8 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
             COALESCE((SELECT jsonb_agg(jsonb_build_object('id',i.id,'url','/reports/'||r.id||'/photos/'||i.id||'/content',
                 'display_order',i.display_order,'created_at',i.created_at) ORDER BY i.display_order)
                 FROM report_images i WHERE i.report_id = r.id),'[]'::jsonb)::text, r.title,
-            EXISTS (SELECT 1 FROM saved_reports s WHERE s.report_id = r.id AND s.user_id = $1) AS saved_by_me
+            EXISTS (SELECT 1 FROM saved_reports s WHERE s.report_id = r.id AND s.user_id = $1) AS saved_by_me,
+            r.created_at::timestamptz AS created_at_utc
         FROM reports r JOIN users u ON u.id = r.user_id
         LEFT JOIN (SELECT report_id, count(*) AS like_count FROM likes GROUP BY report_id) l ON l.report_id = r.id
         LEFT JOIN (SELECT report_id, count(*) AS comment_count FROM comments GROUP BY report_id) c ON c.report_id = r.id
@@ -142,7 +143,8 @@ public sealed partial class ReportRepository(NpgsqlDataSource dataSource)
         CanManage = reader.GetBoolean(15),
         Photos = System.Text.Json.JsonSerializer.Deserialize<List<ReportPhoto>>(reader.GetString(16)) ?? [],
         Title = reader.IsDBNull(17) ? null : reader.GetString(17),
-        SavedByMe = reader.GetBoolean(18)
+        SavedByMe = reader.GetBoolean(18),
+        CreatedAtUtc = reader.IsDBNull(19) ? null : reader.GetDateTime(19)
     };
 
     private static CommentWithUsername ReadComment(NpgsqlDataReader reader, int? viewerId) => new()

@@ -4,6 +4,9 @@ namespace JaliscoProblemsAPI.Models;
 
 public sealed class ReportWithUsername : Report
 {
+    [JsonPropertyName("created_at_utc")]
+    public DateTime? CreatedAtUtc { get; set; }
+
     [JsonPropertyName("status")]
     public string Status { get; set; } = "reported";
     [JsonPropertyName("status_updated_at")]

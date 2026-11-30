@@ -50,9 +50,9 @@ public sealed partial class ReportRepository
         while (await reader.ReadAsync(cancellationToken))
         {
             var report = ReadReport(reader);
-            double? distance = reader.IsDBNull(19) ? null : reader.GetDouble(19);
-            var preferred = reader.GetBoolean(20);
-            var nearby = reader.GetBoolean(21);
+            double? distance = reader.IsDBNull(20) ? null : reader.GetDouble(20);
+            var preferred = reader.GetBoolean(21);
+            var nearby = reader.GetBoolean(22);
             var reason = nearby && preferred ? "nearby_and_related" : nearby ? "nearby" : preferred ? "related_category" : "recent";
             items.Add((report, new ReportRecommendation(report.Id, reason, distance.HasValue ? Math.Round(distance.Value, 2) : null)));
         }
