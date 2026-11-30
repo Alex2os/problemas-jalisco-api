@@ -29,11 +29,11 @@ Requires a valid Bearer token for an existing user, like `/locations/reverse`. T
 
 The example is illustrative, not a live-provider guarantee. `name` uses the provider's place name when available, otherwise the formatted address. Missing structured address components stay null. `address` uses the available street/number, otherwise the formatted address. Strings use the existing reverse-geocoding mapping and Unicode-safe 255-code-point component bounds. Search coordinates are the provider's candidate coordinates, not a confirmed report location.
 
-Provider order is preserved. Duplicate coordinates are removed. Requests specify Mexico and the same rectangular bounds as report creation (latitude 18.92–22.75, longitude -105.68–-101.50); returned coordinates are independently checked for finite values and those bounds. This is not an administrative-boundary polygon check and does not guarantee street-level precision or results for every street, intersection or business.
+Provider order is preserved. Duplicate coordinates are removed. Requests specify Mexico and a rough viewbox derived from the versioned Jalisco geometry. Returned coordinates are independently checked against the complete Jalisco polygon, including islands. The search does not guarantee street-level precision or results for every street, intersection or business. See [coverage source and rules](jalisco-coverage.md).
 
 ## Empty results and errors
 
-- 200 with `locations: []` means the provider returned no matches or all valid candidates were outside the allowed rectangle. The message is `No se encontraron ubicaciones para esta búsqueda.`
+- 200 with `locations: []` means the provider returned no matches or all valid candidates were outside the coverage polygon. The message is `No se encontraron ubicaciones para esta búsqueda.`
 - 400 means invalid/missing input; 401 means missing/invalid authentication or a token for a nonexistent user.
 - 429 with `Retry-After` means the existing per-user geocoding rate policy rejected the request. Search and reverse share that policy (default 30 requests/minute).
 - 503 means the provider failed, timed out, returned an HTTP error (including upstream 429), unreadable JSON or malformed results, or the outbound gate was busy. It remains a sanitized error with a top-level Spanish `message`, never a successful empty search.

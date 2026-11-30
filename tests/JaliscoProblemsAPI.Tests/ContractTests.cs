@@ -73,8 +73,11 @@ public sealed class ContractTests
     }
 
     [Theory]
-    [InlineData(18.92, -105.68, true)]
-    [InlineData(22.75, -101.50, true)]
+    [InlineData(20.35747451, -105.68005122, true)] // Insular coverage beyond the old rectangle.
+    [InlineData(22.745787555, -103.93359113, true)] // Midpoint of a published boundary segment.
+    [InlineData(22.745687555, -103.93359113, true)]
+    [InlineData(22.745887555, -103.93359113, false)]
+    [InlineData(19.24, -103.72, false)] // Colima, formerly within the rectangle.
     [InlineData(18.91, -103, false)]
     [InlineData(20.6, -101.49, false)]
     [InlineData(double.NaN, -103, false)]

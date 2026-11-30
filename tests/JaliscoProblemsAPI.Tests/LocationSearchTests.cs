@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using JaliscoProblemsAPI.Infrastructure;
 using JaliscoProblemsAPI.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -33,7 +34,7 @@ public sealed class LocationSearchTests
             Assert.Equal("/search", uri.AbsolutePath);
             Assert.Contains("countrycodes=mx", uri.Query);
             Assert.Contains("bounded=1", uri.Query);
-            Assert.Contains("viewbox=-105.68,22.75,-101.50,18.92", uri.Query);
+            Assert.Contains("viewbox=" + JaliscoCoverage.SearchViewbox, uri.Query);
             Assert.Contains("limit=5", uri.Query);
             Assert.Contains("addressdetails=1", uri.Query);
             Assert.Contains("accept-language=es", uri.Query);
@@ -71,14 +72,14 @@ public sealed class LocationSearchTests
     public async Task FiltersOutOfBoundsDeduplicatesAndCapsResultsWithoutInventingAddressParts()
     {
         var items = new[] {
-            new {lat = 30.0, lon = -103.0, display_name = "Outside"},
-            new {lat = 20.0, lon = -103.0, display_name = "First"},
-            new {lat = 20.0, lon = -103.0, display_name = "Duplicate"},
-            new {lat = 20.1, lon = -103.0, display_name = "Second"},
-            new {lat = 20.2, lon = -103.0, display_name = "Third"},
-            new {lat = 20.3, lon = -103.0, display_name = "Fourth"},
-            new {lat = 20.4, lon = -103.0, display_name = "Fifth"},
-            new {lat = 20.5, lon = -103.0, display_name = "Sixth"}
+            new {lat = 19.24, lon = -103.72, display_name = "Colima"},
+            new {lat = 20.2, lon = -103.0, display_name = "First"},
+            new {lat = 20.2, lon = -103.0, display_name = "Duplicate"},
+            new {lat = 20.3, lon = -103.0, display_name = "Second"},
+            new {lat = 20.4, lon = -103.0, display_name = "Third"},
+            new {lat = 20.5, lon = -103.0, display_name = "Fourth"},
+            new {lat = 20.6, lon = -103.0, display_name = "Fifth"},
+            new {lat = 20.7, lon = -103.0, display_name = "Sixth"}
         };
         using var handler = new Handler((_, _) => Task.FromResult(Json(JsonSerializer.Serialize(items))));
         using var service = Service(handler);

@@ -1,19 +1,19 @@
 using System.ComponentModel.DataAnnotations;
+using JaliscoProblemsAPI.Infrastructure;
 
 namespace JaliscoProblemsAPI.DTOs.Locations;
 
 public sealed class ReverseLocationQuery : IValidatableObject
 {
-    [Required, Range(18.92, 22.75)]
+    [Required, Range(-90d, 90d, ErrorMessage = "La latitud no es válida.")]
     public double? Latitude { get; set; }
 
-    [Required, Range(-105.68, -101.50)]
+    [Required, Range(-180d, 180d, ErrorMessage = "La longitud no es válida.")]
     public double? Longitude { get; set; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (Latitude.HasValue && !double.IsFinite(Latitude.Value)
-            || Longitude.HasValue && !double.IsFinite(Longitude.Value))
-            yield return new ValidationResult("Las coordenadas deben ser números finitos.", [nameof(Latitude), nameof(Longitude)]);
+        if (Latitude is double latitude && Longitude is double longitude && !JaliscoCoverage.Contains(latitude, longitude))
+            yield return new ValidationResult(JaliscoCoverage.OutsideMessage, [nameof(Latitude), nameof(Longitude)]);
     }
 }

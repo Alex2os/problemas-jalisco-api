@@ -4,7 +4,7 @@ using JaliscoProblemsAPI.Infrastructure;
 
 namespace JaliscoProblemsAPI.DTOs.Reports;
 
-public sealed class CreateReportRequestDTO
+public sealed class CreateReportRequestDTO : IValidatableObject
 {
     [JsonPropertyName("title")]
     [Required(ErrorMessage = "Escribe un título para el reporte.")]
@@ -23,10 +23,16 @@ public sealed class CreateReportRequestDTO
     public string Type { get; set; } = string.Empty;
 
     [JsonPropertyName("latitude")]
-    [Range(18.92, 22.75, ErrorMessage = "La latitud debe estar entre 18.92 y 22.75.")]
+    [Range(-90d, 90d, ErrorMessage = "La latitud no es válida.")]
     public double Latitude { get; set; }
 
     [JsonPropertyName("longitude")]
-    [Range(-105.68, -101.50, ErrorMessage = "La longitud debe estar entre -105.68 y -101.50.")]
+    [Range(-180d, 180d, ErrorMessage = "La longitud no es válida.")]
     public double Longitude { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (!JaliscoCoverage.Contains(Latitude, Longitude))
+            yield return new ValidationResult(JaliscoCoverage.OutsideMessage, [nameof(Latitude), nameof(Longitude)]);
+    }
 }

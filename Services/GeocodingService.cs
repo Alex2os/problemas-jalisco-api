@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using JaliscoProblemsAPI.Infrastructure;
 using JaliscoProblemsAPI.Models;
 using System.Text;
 using System.Text.Json;
@@ -108,7 +109,7 @@ public sealed class GeocodingService(IHttpClientFactory clients, ILogger<Geocodi
             using var client = clients.CreateClient("Geocoding");
             // Explicit user searches only. Public Nominatim must not be used for autocomplete.
             var path = "search?format=jsonv2&addressdetails=1&accept-language=es&countrycodes=mx"
-                + "&viewbox=-105.68,22.75,-101.50,18.92&bounded=1&limit=5&q=" + Uri.EscapeDataString(normalized);
+                + $"&viewbox={JaliscoCoverage.SearchViewbox}&bounded=1&limit=5&q=" + Uri.EscapeDataString(normalized);
             using var response = await client.GetAsync(path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -129,8 +130,8 @@ public sealed class GeocodingService(IHttpClientFactory clients, ILogger<Geocodi
                     || !item.TryGetProperty("display_name", out var displayName) || displayName.ValueKind != JsonValueKind.String
                     || string.IsNullOrWhiteSpace(displayName.GetString()))
                     throw new GeocodingUnavailableException("El servicio de ubicación devolvió una respuesta inválida.");
-                // Recheck the same coordinate bounds as report creation; never trust only the provider's viewbox.
-                if (latitude < 18.92 || latitude > 22.75 || longitude < -105.68 || longitude > -101.50) continue;
+                // Nominatim accepts a rectangle; each candidate must still be within coverage.
+                if (!JaliscoCoverage.Contains(latitude, longitude)) continue;
                 if (!seen.Add((latitude, longitude))) continue;
                 var address = ReadAddress(item, latitude, longitude);
                 results.Add(new LocationSearchResult(FirstPart(item, "name") ?? address.FormattedAddress!, latitude, longitude,

@@ -6,7 +6,7 @@
 
 Requires a valid Bearer token for an existing user. No device GPS permission is involved: coordinates may come from a manually positioned map pin. This lookup does not create reports or persist the selected location. Responses use `Cache-Control: no-store`.
 
-Both coordinates are required, finite numbers. Bounds match report creation: latitude 18.92–22.75 and longitude -105.68–-101.50. Invalid/missing values return 400 ValidationProblemDetails with the existing `message` extension; missing/invalid authentication returns 401.
+Both coordinates are required, finite numbers. Coverage matches report creation and includes points within or on the edge of the [Jalisco polygon](jalisco-coverage.md). Invalid/missing values return 400 ValidationProblemDetails with the existing `message` extension; missing/invalid authentication returns 401.
 
 Example successful response:
 

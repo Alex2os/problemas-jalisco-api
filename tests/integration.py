@@ -104,13 +104,13 @@ class Geocoder(http.server.BaseHTTPRequestHandler):
                 {'name': 'Escuela Morelos', 'display_name': 'Escuela Morelos, Calle Morelos 10, Centro, Guadalajara',
                  'lat': '20.67', 'lon': '-103.35', 'address': {'road': 'Calle Morelos', 'house_number': '10', 'suburb': 'Centro', 'city': 'Guadalajara'}},
                 {'display_name': 'Duplicado', 'lat': '20.67', 'lon': '-103.35'},
-                {'display_name': 'Fuera de límites', 'lat': '30', 'lon': '-103'},
+                {'display_name': 'Colima, Colima', 'lat': '19.24', 'lon': '-103.72'},
                 {'display_name': 'Plaza, Tlaquepaque', 'lat': 20.64, 'lon': -103.29, 'address': {'town': 'Tlaquepaque'}}
             ]
             if search == 'sin coincidencias':
                 payload = []
             elif search == 'fuera de cobertura':
-                payload = [{'display_name': 'Fuera de límites', 'lat': '30', 'lon': '-103'}]
+                payload = [{'display_name': 'Colima, Colima', 'lat': '19.24', 'lon': '-103.72'}]
             elif search == 'proveedor caido':
                 status, payload = 503, {}
             elif search == 'proveedor limitado':
@@ -714,7 +714,7 @@ class ApiIntegrationTests(unittest.TestCase):
 
     def test_19_location_preview_auth_validation_cache_failures_and_rate_limits(self):
         endpoint = '/locations/reverse'
-        valid = '?latitude=21.130&longitude=-103.35'
+        valid = '?latitude=21.130&longitude=-103'
         self.problem(request(self.base, 'GET', endpoint + valid), 401)
         calls = len(self.geocoder.calls)
         for query in ['', '?latitude=20', '?longitude=-103', '?latitude=18.919&longitude=-103',
@@ -728,7 +728,7 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertIn('no-store', headers.get('Cache-Control', ''))
         location = body['location']
         self.assertEqual(21.130, location['latitude'])
-        self.assertEqual(-103.35, location['longitude'])
+        self.assertEqual(-103, location['longitude'])
         self.assertTrue(location['available'])
         self.assertEqual('Calle Morelos 10', location['address'])
         self.assertEqual('Centro', location['colonia'])
@@ -736,22 +736,22 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(count, self.sql('SELECT count(*) FROM reports'))
         self.assertEqual(body, request(self.base, 'GET', endpoint + valid, token=self.token)[1])
         self.assertEqual(calls + 1, len(self.geocoder.calls))
-        created = request(self.base, 'POST', '/reports/create', {'title': 'Reporte de prueba', 'type': 'agua', 'latitude': 21.130, 'longitude': -103.35}, self.token)
+        created = request(self.base, 'POST', '/reports/create', {'title': 'Reporte de prueba', 'type': 'agua', 'latitude': 21.130, 'longitude': -103}, self.token)
         self.assertEqual(200, created[0])
         report = request(self.base, 'GET', f'/reports/{created[1]["report_id"]}')[1]['report']
         self.assertEqual(location['formatted_address'], report['ubication'])
         self.assertEqual(calls + 1, len(self.geocoder.calls))
-        partial = request(self.base, 'GET', endpoint + '?latitude=21.128&longitude=-103.35', token=self.token)[1]['location']
+        partial = request(self.base, 'GET', endpoint + '?latitude=21.128&longitude=-103', token=self.token)[1]['location']
         self.assertTrue(partial['available'])
         self.assertIsNone(partial['street'])
         self.assertIsNone(partial['colonia'])
         self.assertEqual('Pueblo', partial['municipality'])
-        missing = request(self.base, 'GET', endpoint + '?latitude=21.127&longitude=-103.35', token=self.token)
+        missing = request(self.base, 'GET', endpoint + '?latitude=21.127&longitude=-103', token=self.token)
         self.assertEqual(200, missing[0])
         self.assertFalse(missing[1]['location']['available'])
         self.assertIsNone(missing[1]['location']['formatted_address'])
         for lat in ['21.123', '21.124', '21.126']:
-            self.problem(request(self.base, 'GET', endpoint + f'?latitude={lat}&longitude=-103.35', token=self.token), 503)
+            self.problem(request(self.base, 'GET', endpoint + f'?latitude={lat}&longitude=-103', token=self.token), 503)
         limited = self.start_api({'RateLimiting__GeocodingPermitLimit': '1'})
         self.assertEqual(200, request(limited, 'GET', endpoint + valid, token=self.token)[0])
         rejected = request(limited, 'GET', endpoint + valid, token=self.token)
@@ -870,7 +870,7 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(['mx'], outbound['countrycodes'])
         self.assertEqual(['1'], outbound['bounded'])
         self.assertEqual(['5'], outbound['limit'])
-        self.assertEqual(['-105.68,22.75,-101.50,18.92'], outbound['viewbox'])
+        self.assertEqual(['-105.69540346,22.75024594,-101.51054175,18.92587188'], outbound['viewbox'])
         self.assertEqual(body, request(self.base, 'GET', endpoint + '?query=calle%20morelos', token=self.token)[1])
         self.assertEqual(calls + 1, len(self.geocoder.calls))
         for query in ['sin coincidencias', 'fuera de cobertura']:
@@ -1241,6 +1241,17 @@ class ApiIntegrationTests(unittest.TestCase):
                 report_ids = ','.join(map(str, ids))
                 self.sql(f'BEGIN; DELETE FROM report_status_history WHERE report_id IN ({report_ids}); '
                          f'DELETE FROM reports WHERE id IN ({report_ids}); COMMIT;')
+
+
+    def test_29_coverage_rejects_colima_before_geocoding_or_writes(self):
+        calls = len(self.geocoder.calls)
+        count = self.sql('SELECT count(*) FROM reports')
+        outside = {'title': 'Reporte límite', 'type': 'baches', 'latitude': 19.24, 'longitude': -103.72}
+        self.problem(request(self.base, 'POST', '/reports/create', outside, self.token), 400)
+        self.problem(multipart(self.base, '/reports/create-with-photos', self.token, [png()], outside), 400)
+        self.problem(request(self.base, 'GET', '/locations/reverse?latitude=19.24&longitude=-103.72', token=self.token), 400)
+        self.assertEqual(calls, len(self.geocoder.calls))
+        self.assertEqual(count, self.sql('SELECT count(*) FROM reports'))
 
 
 if __name__ == '__main__':

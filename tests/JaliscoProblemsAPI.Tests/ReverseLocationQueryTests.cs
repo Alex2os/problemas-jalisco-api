@@ -17,8 +17,9 @@ public sealed class ReverseLocationQueryTests
 
     [Theory]
     [InlineData(20.67, -103.35, true)]
-    [InlineData(18.92, -105.68, true)]
-    [InlineData(22.75, -101.50, true)]
+    [InlineData(20.35747451, -105.68005122, true)]
+    [InlineData(22.745787555, -103.93359113, true)]
+    [InlineData(19.24, -103.72, false)]
     [InlineData(18.919, -103, false)]
     [InlineData(22.751, -103, false)]
     [InlineData(20, -105.681, false)]

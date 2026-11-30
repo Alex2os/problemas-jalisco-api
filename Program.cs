@@ -25,6 +25,8 @@ builder.Services.AddScoped<ReportRepository>();
 builder.Services.AddSingleton<IReportPhotoStorage, ReportPhotoStorage>();
 builder.Services.AddSingleton<PasswordService>();
 builder.Services.AddSingleton<TokenService>();
+// Validate the local geometry at startup before accepting location requests.
+_ = JaliscoCoverage.SearchViewbox;
 builder.Services.AddSingleton<GeocodingService>();
 
 var geocodingUrl = builder.Configuration["Geocoding:BaseUrl"] ?? "https://nominatim.openstreetmap.org/";

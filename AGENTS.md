@@ -8,6 +8,13 @@ Inspect the current code, project files, README.md and relevant docs before chan
 
 The product is a practical civic reporting tool, not a social network. Recommendations should help people discover relevant civic problems, not optimize engagement or popularity.
 
+## Technologies and external dependencies
+
+- ASP.NET Core 10 / C# and PostgreSQL. Npgsql for database access, BCrypt.Net-Next for passwords, JwtBearer / Microsoft IdentityModel for tokens, StbImageSharp and StbImageWriteSharp for images, Swashbuckle and Microsoft.AspNetCore.OpenApi for the API description. xUnit and disposable PostgreSQL fixtures cover testing. Package versions are in the project files.
+- Nominatim (OpenStreetMap) provides lookup and reverse geocoding. `Geocoding__BaseUrl` configures the provider. See the [location search contract](docs/location-search.md) and preserve the existing usage limits.
+- INEGI Marco Geoestadístico, December 2025, state key 14, supplies the versioned MultiPolygon used to validate report creation, reverse geocoding and search candidates. The bounding rectangle is derived from that geometry for Nominatim. Keep the web copy synchronized and preserve the source metadata and attribution. See the [coverage source, checksum and update procedure](docs/jalisco-coverage.md).
+- Whenever introducing or changing an external library, API, service, dataset, asset or information source, update this inventory or its linked documentation in the same change. Record its name, original URL, purpose, version or source date where available, and any applicable configuration, attribution, usage terms and limits.
+
 ## Architecture
 
 - Controllers/: HTTP routing, request validation, authentication and response composition.
@@ -79,7 +86,7 @@ Prefer existing controllers, concrete repositories and focused services. Keep co
 ## Report location address preview
 
 - The frontend uses authenticated `GET /locations/reverse?latitude=...&longitude=...` to resolve a manually selected map pin. Read `docs/location-preview.md` before changing its contract.
-- Require a valid token for an existing user. Both coordinates are required, finite and within the same Jalisco bounds as report creation. Preview is read-only and must not create a report or persist location history.
+- Require a valid token for an existing user. Both coordinates are required, finite and inside the same Jalisco coverage polygon as report creation. Preview is read-only and must not create a report or persist location history.
 - Preserve the response envelope and structured fields, including echoed selected coordinates, `available`, nullable address components and formatted address. Never replace the selected coordinates with the provider's nearest feature or invent missing address components.
 - Distinguish explicit no coverage (200 with `available: false`) from invalid input (400), authentication failure (401), rate limiting (429 with Retry-After), and provider failure/timeout (503).
 - Preview and report creation share `GeocodingService`, its structured cache and outbound gate. Keep `ReverseAsync` compatible with existing report creation: return the bounded formatted string or fail without inserting a fabricated address.
