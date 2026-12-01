@@ -23,6 +23,7 @@ builder.Services.AddScoped<UserRepository>();
 builder.Services.AddSingleton<AvatarPresets>();
 builder.Services.AddScoped<ReportRepository>();
 builder.Services.AddSingleton<IReportPhotoStorage, ReportPhotoStorage>();
+builder.Services.AddHostedService<AccountPhotoCleanup>();
 builder.Services.AddSingleton<PasswordService>();
 builder.Services.AddSingleton<TokenService>();
 // Validate the local geometry at startup before accepting location requests.
@@ -83,11 +84,14 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     };
     options.Events = new JwtBearerEvents
     {
-        OnTokenValidated = context =>
+        OnTokenValidated = async context =>
         {
-            if (!int.TryParse(context.Principal?.FindFirst("user_id")?.Value, out var userId) || userId <= 0)
-                context.Fail("Invalid user identity.");
-            return Task.CompletedTask;
+            var versionClaim = context.Principal?.FindFirst("session_version")?.Value;
+            if (!int.TryParse(context.Principal?.FindFirst("user_id")?.Value, out var userId) || userId <= 0
+                || !int.TryParse(versionClaim ?? "0", NumberStyles.None, CultureInfo.InvariantCulture, out var version)
+                || !await context.HttpContext.RequestServices.GetRequiredService<UserRepository>()
+                    .HasSessionAsync(userId, version, context.HttpContext.RequestAborted))
+                context.Fail("Invalid user session.");
         },
         OnChallenge = async context =>
         {

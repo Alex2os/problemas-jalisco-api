@@ -145,4 +145,13 @@ CREATE TABLE IF NOT EXISTS public.report_moderation_history (
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS report_moderation_history_report_idx ON public.report_moderation_history (report_id, id DESC);
+-- Existing JWTs without a version remain valid until the first password change.
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS session_version integer NOT NULL DEFAULT 0;
+
+-- A committed account deletion queues the associated files for durable cleanup.
+CREATE TABLE IF NOT EXISTS public.account_photo_cleanup (
+    storage_key varchar(36) PRIMARY KEY,
+    retry_after timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 COMMIT;

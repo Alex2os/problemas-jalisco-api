@@ -1,5 +1,7 @@
 using JaliscoProblemsAPI.Data.Repositories;
 using JaliscoProblemsAPI.Infrastructure;
+using JaliscoProblemsAPI.DTOs.Auth;
+using Npgsql;
 using JaliscoProblemsAPI.Models;
 using JaliscoProblemsAPI.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -11,7 +13,7 @@ namespace JaliscoProblemsAPI.Controllers;
 [ApiController]
 [Route("users")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class UsersController(UserRepository users, AvatarPresets presets) : ControllerBase
+public sealed class UsersController(UserRepository users, AvatarPresets presets, PasswordService passwords) : ControllerBase
 {
     private const int UploadLimit = PhotoImage.MaxBytes + 64 * 1024;
 
@@ -20,6 +22,46 @@ public sealed class UsersController(UserRepository users, AvatarPresets presets)
     {
         if (!TryGetUserId(out var id)) return InvalidSession();
         return Profile(await users.GetProfileAsync(id, cancellationToken), "Perfil obtenido.");
+    }
+
+    [Authorize, EnableRateLimiting("write"), HttpPatch("me")]
+    public async Task<IActionResult> ChangeUsername(ChangeUsernameRequest request, CancellationToken cancellationToken)
+    {
+        if (!TryGetUserId(out var id)) return InvalidSession();
+        var username = request.Username.Trim();
+        if (username.Length < 5 || username.Any(char.IsControl))
+            return ApiErrors.Result(400, "Escribe un nombre de usuario de 5 a 20 caracteres en una sola línea.");
+        try
+        {
+            return Profile(await users.ChangeUsernameAsync(id, username, cancellationToken), "Nombre de usuario actualizado.");
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UniqueViolation && error.ConstraintName == "users_username_key")
+        {
+            return ApiErrors.Result(409, "El nombre de usuario ya está en uso.");
+        }
+    }
+
+    [Authorize, EnableRateLimiting("auth"), HttpPut("me/password")]
+    public async Task<IActionResult> ChangePassword(ChangePasswordRequest request, CancellationToken cancellationToken)
+    {
+        if (!TryGetUserId(out var id)) return InvalidSession();
+        var hash = await users.GetPasswordHashAsync(id, cancellationToken);
+        if (!passwords.CheckPassword(request.CurrentPassword, hash))
+            return ApiErrors.Result(400, "La contraseña actual es incorrecta.");
+        if (request.CurrentPassword == request.NewPassword)
+            return ApiErrors.Result(400, "Elige una contraseña distinta de la actual.");
+        return await users.ChangePasswordAsync(id, hash!, passwords.HashPassword(request.NewPassword), cancellationToken)
+            ? NoContent() : InvalidSession();
+    }
+
+    [Authorize, EnableRateLimiting("auth"), HttpDelete("me")]
+    public async Task<IActionResult> DeleteAccount(ConfirmPasswordRequest request, CancellationToken cancellationToken)
+    {
+        if (!TryGetUserId(out var id)) return InvalidSession();
+        var hash = await users.GetPasswordHashAsync(id, cancellationToken);
+        if (!passwords.CheckPassword(request.CurrentPassword, hash))
+            return ApiErrors.Result(400, "La contraseña actual es incorrecta.");
+        return await users.DeleteAccountAsync(id, hash!, cancellationToken) ? NoContent() : InvalidSession();
     }
 
     [Authorize, EnableRateLimiting("write"), HttpPut("me/avatar")]

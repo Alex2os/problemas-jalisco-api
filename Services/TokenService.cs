@@ -16,7 +16,8 @@ public sealed class TokenService(JwtSettings settings)
         {
             new Claim("user_id", user.Id.ToString(CultureInfo.InvariantCulture)),
             new Claim("user_email", user.Email),
-            new Claim("username", user.Username)
+            new Claim("username", user.Username),
+            new Claim("session_version", user.SessionVersion.ToString(CultureInfo.InvariantCulture))
         };
         var credentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.Key)), SecurityAlgorithms.HmacSha256);
         var token = new JwtSecurityToken(settings.Issuer, settings.Audience, claims,

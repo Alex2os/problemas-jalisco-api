@@ -14,5 +14,8 @@ public class User
     public string Email { get; set; } = string.Empty;
 
     [JsonIgnore]
+    public int SessionVersion { get; set; }
+
+    [JsonIgnore]
     public string PasswordHash { get; set; } = string.Empty;
 }

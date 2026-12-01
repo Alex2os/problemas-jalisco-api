@@ -193,3 +193,13 @@ Las escrituras usan la identidad del JWT y el límite existente de escritura. El
 Los comentarios nuevos y las lecturas de comentarios incluyen `avatar_url` con esa misma ruta pública. Al cambiar o quitar la foto se actualiza su disponibilidad también en los comentarios ya publicados.
 
 `GET /users/avatar-presets` lista los ocho ajolotes con `id` y `url`. `GET /users/avatar-presets/{id}` sirve la imagen correspondiente. `PUT /users/me/avatar/preset/{id}` requiere JWT y selecciona un ajolote del catálogo, reemplazando la foto propia si existe. Los JPEG originales numerados se copian al publicar la API.
+
+
+### Cuenta y seguridad
+
+Aplica el archivo completo `schema.sql` antes de desplegar estos cambios. Los accesos previos siguen vigentes hasta que cambie la contraseña o se elimine la cuenta.
+
+- `PATCH /users/me` recibe `username` (5 a 20 caracteres) y devuelve el perfil. Responde 409 si el nombre ya está en uso.
+- `PUT /users/me/password` recibe `current_password` y `new_password`. Devuelve 204 y revoca los tokens anteriores de la cuenta.
+- `DELETE /users/me` recibe `current_password`. Devuelve 204 al confirmar el borrado de la cuenta y sus reportes, fotos de perfil y de reportes, comentarios, apoyos, guardados y denuncias. Conserva los reportes ajenos y sus moderaciones con el actor eliminado desvinculado. Las fotos quedan inaccesibles al confirmar la transacción y se borran físicamente desde una cola persistente que reintenta en caso de error. Las instancias deben usar el mismo directorio de fotos persistente.
+- Las tres operaciones requieren JWT válido y están limitadas por las políticas de escritura o autenticación. Una contraseña actual incorrecta devuelve 400. Las respuestas de cuenta usan `no-store`.

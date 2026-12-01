@@ -190,24 +190,8 @@ class ApiIntegrationTests(unittest.TestCase):
         # A real pre-feature row exercises the non-destructive backfill, not only new installs.
         cls.sql("INSERT INTO users(username,email,passwordhash) VALUES('legacy_seed','legacy@example.invalid','not-used')")
         cls.sql("INSERT INTO reports(longitude,latitude,ubication,type,user_id) VALUES(-103,20,'Legacy pre-feature','otros',1)")
-        migration = (ROOT / 'database/migrations/001_report_photos_status.sql').read_text()
-        cls.sql(migration)
-        cls.sql(migration)  # Safe to repeat; history and existing rows must survive.
-        title_migration = (ROOT / 'database/migrations/002_report_titles.sql').read_text()
-        cls.sql(title_migration)
-        cls.sql(title_migration)
-        saved_migration = (ROOT / 'database/migrations/003_saved_reports.sql').read_text()
-        cls.sql(saved_migration)
-        cls.sql(saved_migration)
-        avatars_migration = (ROOT / 'database/migrations/004_user_avatars.sql').read_text()
-        cls.sql(avatars_migration)
-        cls.sql(avatars_migration)
-        presets_migration = (ROOT / 'database/migrations/005_avatar_presets.sql').read_text()
-        cls.sql(presets_migration)
-        cls.sql(presets_migration)
-        moderation_migration = (ROOT / 'database/migrations/006_report_moderation.sql').read_text()
-        cls.sql(moderation_migration)
-        cls.sql(moderation_migration)
+        cls.sql(schema)
+        cls.sql(schema)  # Verify the supported upgrade script is safe to repeat.
         if cls.sql('SELECT title IS NULL FROM reports WHERE id=1') != 't':
             raise RuntimeError('Title migration must preserve the legacy NULL title.')
         cls.geocoder = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Geocoder)
@@ -289,6 +273,56 @@ class ApiIntegrationTests(unittest.TestCase):
         signing = encode({'alg': algorithm, 'typ': 'JWT'}) + b'.' + encode(payload)
         signature = hmac.new((key or self.key).encode(), signing, hashlib.sha256).digest()
         return (signing + b'.' + base64.urlsafe_b64encode(signature).rstrip(b'=')).decode()
+
+    def test_account_settings_revocation_and_photo_cleanup(self):
+        email, username = 'account-settings@example.invalid', 'settings_user'
+        password, replacement = 'current-pass!', 'replacement-pass!'
+        self.assertEqual(200, request(self.base, 'POST', '/auth/register',
+            {'email': email, 'username': username, 'password': password})[0])
+
+        def login(value):
+            return request(self.base, 'POST', '/auth/login', {'email': email, 'password': value})
+
+        _, account, _ = login(password)
+        token, user_id = account['token'], account['user']['id']
+        self.problem(request(self.base, 'PATCH', '/users/me', {'username': username}), 401)
+        self.problem(request(self.base, 'PATCH', '/users/me', {'username': 'smoke_user'}, token), 409)
+        status, renamed, _ = request(self.base, 'PATCH', '/users/me', {'username': 'renamed_user'}, token)
+        self.assertEqual(200, status)
+        self.assertEqual('renamed_user', renamed['user']['username'])
+        status, created, _ = multipart(self.base, '/reports/create-with-photos', token, [png()],
+            {'title': 'Reporte propio para eliminar', 'type': 'baches', 'latitude': 20.6597, 'longitude': -103.3496})
+        self.assertEqual(200, status)
+        report = created['report']
+        report_id = report['id']
+        key = self.sql(f'SELECT storage_key FROM report_images WHERE report_id={report_id}')
+        photo = self.runtime / 'photos' / key
+        self.assertTrue(photo.is_file())
+        self.sql(f"INSERT INTO comments (user_id,report_id,user_comment) VALUES ({user_id},{self.report_id},'Comentario propio'), ({self.user_id},{report_id},'Comentario de otra cuenta')")
+        self.sql(f'INSERT INTO likes (user_id,report_id) VALUES ({user_id},{self.report_id}), ({self.user_id},{report_id})')
+        self.sql(f'INSERT INTO saved_reports (user_id,report_id) VALUES ({user_id},{self.report_id}), ({self.user_id},{report_id})')
+
+        self.problem(request(self.base, 'PUT', '/users/me/password',
+            {'current_password': 'wrong-password', 'new_password': replacement}, token), 400)
+        self.assertEqual(204, request(self.base, 'PUT', '/users/me/password',
+            {'current_password': password, 'new_password': replacement}, token)[0])
+        self.problem(request(self.base, 'GET', '/users/me', token=token), 401)
+        self.problem(login(password), 401)
+        fresh = login(replacement)[1]['token']
+        self.problem(request(self.base, 'DELETE', '/users/me', {'current_password': password}, fresh), 400)
+        self.assertEqual(204, request(self.base, 'DELETE', '/users/me', {'current_password': replacement}, fresh)[0])
+        self.problem(request(self.base, 'GET', '/users/me', token=fresh), 401)
+        self.problem(login(replacement), 401)
+        self.problem(request(self.base, 'GET', f'/reports/{report_id}'), 404)
+        self.problem(request(self.base, 'GET', report['photos'][0]['url']), 404)
+        self.assertEqual(200, request(self.base, 'GET', f'/reports/{self.report_id}')[0])
+        self.assertEqual('0', self.sql(f'SELECT count(*) FROM comments WHERE user_id={user_id} OR report_id={report_id}'))
+        self.assertEqual('0', self.sql(f'SELECT count(*) FROM likes WHERE user_id={user_id} OR report_id={report_id}'))
+        self.assertEqual('0', self.sql(f'SELECT count(*) FROM saved_reports WHERE user_id={user_id} OR report_id={report_id}'))
+        deadline = time.monotonic() + 10
+        while photo.exists() and time.monotonic() < deadline:
+            time.sleep(.1)
+        self.assertFalse(photo.exists())
 
     def test_01_public_contracts_and_openapi(self):
         status, body, _ = request(self.base, 'GET', '/reports')

@@ -6,7 +6,7 @@ namespace JaliscoProblemsAPI.Data.Repositories;
 
 public enum CreateUserResult { Created, EmailExists, UsernameExists }
 
-public sealed class UserRepository(NpgsqlDataSource dataSource)
+public sealed partial class UserRepository(NpgsqlDataSource dataSource)
 {
     public async Task<CreateUserResult> CreateUserAsync(User user, int avatarPreset, CancellationToken cancellationToken)
     {
@@ -29,14 +29,14 @@ public sealed class UserRepository(NpgsqlDataSource dataSource)
 
     public async Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken)
     {
-        await using var command = dataSource.CreateCommand("SELECT id, username, email, passwordhash FROM users WHERE email = $1");
+        await using var command = dataSource.CreateCommand("SELECT id, username, email, passwordhash, session_version FROM users WHERE email = $1");
         command.Parameters.AddWithValue(email);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
         return new User
         {
             Id = reader.GetInt32(0), Username = reader.GetString(1),
-            Email = reader.GetString(2), PasswordHash = reader.GetString(3)
+            Email = reader.GetString(2), PasswordHash = reader.GetString(3), SessionVersion = reader.GetInt32(4)
         };
     }
 
