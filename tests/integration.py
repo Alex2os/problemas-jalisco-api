@@ -324,6 +324,42 @@ class ApiIntegrationTests(unittest.TestCase):
             time.sleep(.1)
         self.assertFalse(photo.exists())
 
+    def test_public_statistics_municipality_resolution_and_privacy(self):
+        route = '/reports/statistics'
+        self.problem(request(self.base, 'GET', f'{route}?months=4'), 400)
+        self.problem(request(self.base, 'GET', f'{route}?municipality=14999'), 400)
+
+        def report(title, latitude, longitude, category, hidden=False, age=3):
+            return int(self.sql(f"""INSERT INTO reports
+                (title,latitude,longitude,ubication,type,user_id,created_at,moderation_hidden)
+                VALUES ('{title}',{latitude},{longitude},'Prueba','{category}',{self.user_id},
+                    CURRENT_TIMESTAMP - interval '{age} days',{str(hidden).lower()}) RETURNING id""").splitlines()[0])
+
+        closed = report('Cierre de prueba', 20.721, -103.392, 'agua')
+        reopened = report('Reapertura de prueba', 20.721, -103.392, 'accidente')
+        hidden = report('Oculto de prueba', 20.721, -103.392, 'agua', hidden=True)
+        report('Fuera del municipio', 20.677, -103.344, 'basura')
+        late = report('Creado fuera de periodo', 20.721, -103.392, 'agua', age=150)
+        for report_id in (closed, reopened, hidden, late):
+            self.sql(f"UPDATE reports SET status='resolved',status_version=1,status_updated_at=NOW()-interval '1 day' WHERE id={report_id}")
+        self.sql(f"UPDATE reports SET status='reported',status_version=2,status_updated_at=NOW() WHERE id={reopened}")
+
+        status, body, _ = request(self.base, 'GET', f'{route}?municipality=14120&months=3')
+        self.assertEqual(200, status)
+        self.assertEqual(125, len(body['municipalities']))
+        self.assertIn({'id': '14120', 'name': 'Zapopan'}, body['municipalities'])
+        stats = body['statistics']
+        self.assertEqual({'months', 'categories', 'resolution'}, stats.keys())
+        self.assertEqual(3, len(stats['months']))
+        self.assertTrue(all(set(month) == {'month', 'published', 'resolved'} for month in stats['months']))
+        self.assertEqual(2, sum(month['published'] for month in stats['months']))
+        self.assertEqual(2, sum(month['resolved'] for month in stats['months']))
+        counts = {row['category']: row['count'] for row in stats['categories']}
+        self.assertEqual(1, counts['agua'])
+        self.assertEqual(1, counts['baches'])
+        self.assertEqual(0, counts['basura'])
+        self.assertEqual({'count': 2, 'average_days': 75.5, 'median_days': 75.5}, stats['resolution'])
+
     def test_01_public_contracts_and_openapi(self):
         status, body, _ = request(self.base, 'GET', '/reports')
         self.assertEqual(200, status)

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace JaliscoProblemsAPI.Infrastructure;
 
-public static class JaliscoCoverage
+public static partial class JaliscoCoverage
 {
     public const string OutsideMessage = "Selecciona una ubicación dentro de Jalisco.";
     private const double BinSize = 0.025;
@@ -17,8 +17,12 @@ public static class JaliscoCoverage
     public static bool Contains(double latitude, double longitude)
     {
         var point = new Point(longitude, latitude);
-        if (!Extent.Contains(point)) return false;
-        foreach (var polygon in Polygons)
+        return Extent.Contains(point) && Contains(Polygons, point);
+    }
+
+    private static bool Contains(Polygon[] polygons, Point point)
+    {
+        foreach (var polygon in polygons)
         {
             var outer = polygon.Outer.Locate(point);
             if (outer == Position.Boundary) return true;
@@ -32,7 +36,11 @@ public static class JaliscoCoverage
         using var stream = typeof(JaliscoCoverage).Assembly.GetManifestResourceStream("JaliscoBoundary")
             ?? throw new InvalidOperationException("Falta la geometría de cobertura de Jalisco.");
         using var json = JsonDocument.Parse(stream);
-        var geometry = json.RootElement.GetProperty("features").EnumerateArray().Single().GetProperty("geometry");
+        return ReadGeometry(json.RootElement.GetProperty("features").EnumerateArray().Single().GetProperty("geometry"));
+    }
+
+    private static Polygon[] ReadGeometry(JsonElement geometry)
+    {
         if (geometry.GetProperty("type").GetString() != "MultiPolygon")
             throw new InvalidOperationException("La geometría de Jalisco debe ser un MultiPolygon.");
         return geometry.GetProperty("coordinates").EnumerateArray().Select(polygon =>

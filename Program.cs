@@ -22,6 +22,7 @@ builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
 builder.Services.AddScoped<UserRepository>();
 builder.Services.AddSingleton<AvatarPresets>();
 builder.Services.AddScoped<ReportRepository>();
+builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IReportPhotoStorage, ReportPhotoStorage>();
 builder.Services.AddHostedService<AccountPhotoCleanup>();
 builder.Services.AddSingleton<PasswordService>();
@@ -117,6 +118,11 @@ builder.Services.AddRateLimiter(options =>
             context.HttpContext.Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         await ApiErrors.WriteAsync(context.HttpContext, 429, "Demasiadas solicitudes. Intenta más tarde.", cancellationToken);
     };
+    options.AddConcurrencyLimiter("statistics", limiter =>
+    {
+        limiter.PermitLimit = 2;
+        limiter.QueueLimit = 1;
+    });
     options.AddConcurrencyLimiter("hotspots", limiter =>
     {
         limiter.PermitLimit = 4;
