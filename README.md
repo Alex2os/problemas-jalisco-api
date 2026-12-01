@@ -203,3 +203,8 @@ Aplica el archivo completo `schema.sql` antes de desplegar estos cambios. Los ac
 - `PUT /users/me/password` recibe `current_password` y `new_password`. Devuelve 204 y revoca los tokens anteriores de la cuenta.
 - `DELETE /users/me` recibe `current_password`. Devuelve 204 al confirmar el borrado de la cuenta y sus reportes, fotos de perfil y de reportes, comentarios, apoyos, guardados y denuncias. Conserva los reportes ajenos y sus moderaciones con el actor eliminado desvinculado. Las fotos quedan inaccesibles al confirmar la transacción y se borran físicamente desde una cola persistente que reintenta en caso de error. Las instancias deben usar el mismo directorio de fotos persistente.
 - Las tres operaciones requieren JWT válido y están limitadas por las políticas de escritura o autenticación. Una contraseña actual incorrecta devuelve 400. Las respuestas de cuenta usan `no-store`.
+
+
+### Edición de la descripción
+
+`PATCH /reports/{id}/description` requiere JWT de la persona autora. Recibe `description` y `expected_description` (texto previo tal como se leyó). Ambos campos admiten hasta 255 caracteres, incluido texto vacío. Devuelve el detalle actualizado y HTTP 409 si la descripción cambió desde la lectura. El texto vacío permite quitar la descripción. Usa la política de escritura existente.

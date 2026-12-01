@@ -150,6 +150,17 @@ public sealed class ReportMediaController(ReportRepository reports, IReportPhoto
         return Ok(new { history, has_more = more, next_before_version = more ? (int?)history[^1].Version : null });
     }
 
+    [Authorize, EnableRateLimiting("write"), HttpPatch("{report_id}/description")]
+    public async Task<IActionResult> UpdateDescription([Range(1, int.MaxValue)] int report_id,
+        UpdateReportDescriptionRequestDTO request, CancellationToken ct)
+    {
+        await RequireUserAsync(ct);
+        if (request.Description.Contains((char)0) || request.ExpectedDescription.Contains((char)0))
+            return ApiErrors.Result(400, "La descripción no es válida.");
+        await reports.ChangeDescriptionAsync(report_id, UserId, request.Description.Trim(), request.ExpectedDescription, ct);
+        return Ok(new { message = "Descripción guardada.", report = await reports.GetByIdAsync(report_id, UserId, ct) });
+    }
+
     [Authorize, EnableRateLimiting("write"), HttpPut("{report_id}/status")]
     public async Task<IActionResult> Update([Range(1, int.MaxValue)] int report_id, UpdateReportStatusRequestDTO request, CancellationToken ct)
     {

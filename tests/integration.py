@@ -360,6 +360,23 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(0, counts['basura'])
         self.assertEqual({'count': 2, 'average_days': 75.5, 'median_days': 75.5}, stats['resolution'])
 
+    def test_report_description_owner_validation_and_concurrency(self):
+        self.sql(f"UPDATE reports SET description=NULL WHERE id={self.report_id}")
+        endpoint = f'/reports/{self.report_id}/description'
+        update = {'description': '  Detalle actualizado  ', 'expected_description': ''}
+        self.problem(request(self.base, 'PATCH', endpoint, update), 401)
+        self.problem(request(self.base, 'PATCH', endpoint, update, self.other_user()), 403)
+        self.problem(request(self.base, 'PATCH', endpoint, {'description': 'x' * 256, 'expected_description': ''}, self.token), 400)
+        self.problem(request(self.base, 'PATCH', endpoint, {'description': ''}, self.token), 400)
+        status, body, _ = request(self.base, 'PATCH', endpoint, update, self.token)
+        self.assertEqual(200, status)
+        self.assertEqual('Detalle actualizado', body['report']['description'])
+        self.assertEqual(200, request(self.base, 'PATCH', endpoint, update, self.token)[0])
+        self.problem(request(self.base, 'PATCH', endpoint, {'description': 'Borrador anterior', 'expected_description': ''}, self.token), 409)
+        status, _, _ = request(self.base, 'PATCH', endpoint, {'description': '', 'expected_description': 'Detalle actualizado'}, self.token)
+        self.assertEqual(200, status)
+        self.assertEqual('', request(self.base, 'GET', f'/reports/{self.report_id}')[1]['report']['description'])
+
     def test_01_public_contracts_and_openapi(self):
         status, body, _ = request(self.base, 'GET', '/reports')
         self.assertEqual(200, status)

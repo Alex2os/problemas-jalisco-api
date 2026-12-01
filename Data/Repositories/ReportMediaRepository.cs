@@ -40,6 +40,23 @@ public sealed partial class ReportRepository
         await transaction.CommitAsync(ct);
     }
 
+    public async Task ChangeDescriptionAsync(int id, int user, string description, string expected, CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await LockOwnerAsync(connection, transaction, id, user, ct);
+        await using var command = new NpgsqlCommand("""
+            UPDATE reports SET description = $1
+            WHERE id = $2 AND COALESCE(description, '') IN ($1, $3)
+            """, connection, transaction);
+        command.Parameters.AddWithValue(description);
+        command.Parameters.AddWithValue(id);
+        command.Parameters.AddWithValue(expected);
+        if (await command.ExecuteNonQueryAsync(ct) == 0)
+            throw new ReportOperationException(409, "La descripción cambió. Revisa la versión actual antes de guardar.");
+        await transaction.CommitAsync(ct);
+    }
+
     public async Task<List<ReportStatusEntry>> GetStatusHistoryAsync(int id, int? beforeVersion, int limit, CancellationToken ct)
     {
         await using var cmd = dataSource.CreateCommand("""
